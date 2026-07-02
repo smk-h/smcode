@@ -9,22 +9,26 @@
  * ======================================================
  */
 
-import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, ScrollBox, TerminalSizeContext, Text, useApp, useInput } from '@smai-kit/smink';
 
-import type {
-  ChatMessage,
-  ChatStreamChunk,
-  Provider,
-  TokenUsage,
-} from '../provider/types.js';
-import type { ConversationMessage } from '../conversation/types.js';
+import { Agent } from '../agent/agent.js';
+import { ConversationSession } from '../conversation/session.js';
+import type { Provider, TokenUsage } from '../provider/types.js';
+import { BashTool } from '../tools/bash.js';
+import { EditFileTool } from '../tools/edit-file.js';
+import { GlobTool } from '../tools/glob.js';
+import { GrepTool } from '../tools/grep.js';
+import { ReadFileTool } from '../tools/read-file.js';
+import { ToolRegistry } from '../tools/registry.js';
+import { WriteFileTool } from '../tools/write-file.js';
 
 import { AssistantMessage } from './components/AssistantMessage.js';
 import { InputBar } from './components/InputBar.js';
 import { StatusIndicator, type ThinkingStatus } from './components/StatusIndicator.js';
 import { UserMessage } from './components/UserMessage.js';
 import { WelcomeScreen } from './components/WelcomeScreen.js';
+import { ToolBlock, formatArgs, type ToolBlockInfo } from './ToolBlock.js';
 import { theme } from './theme.js';
 
 import {
@@ -48,7 +52,10 @@ export interface AppProps {
 const THINKING_MIN_DISPLAY_MS = 2000;
 
 /** 默认系统提示 */
-const DEFAULT_SYSTEM_PROMPT = 'You are a helpful coding assistant.';
+const DEFAULT_SYSTEM_PROMPT =
+  'You are smcode, a helpful coding agent. You can read, write, and edit files, '
+  + 'execute shell commands, find files by pattern (Glob), and search code content (Grep). '
+  + 'Use these tools to help the user with their tasks.';
 
 /** 应用版本（package.json 的 version，import 时由打包注入） */
 const APP_VERSION = '0.0.0';
@@ -58,6 +65,39 @@ const INITIAL_TOKEN_USAGE: TokenUsage = {
   completionTokens: 0,
   totalTokens: 0,
 };
+
+/** 展示消息：用户文本 */
+interface UserDisplayMessage {
+  /** 消息种类 */
+  kind: 'user';
+  /** 文本内容 */
+  content: string;
+}
+
+/** 展示消息：助手文本（含思考） */
+interface AssistantDisplayMessage {
+  /** 消息种类 */
+  kind: 'assistant';
+  /** 正文内容 */
+  content: string;
+  /** 思考过程 */
+  thinking?: string;
+  /** 是否仍在流式接收中 */
+  streaming?: boolean;
+}
+
+/** 展示消息：工具行（loading / 结束态） */
+interface ToolDisplayMessage {
+  /** 消息种类 */
+  kind: 'tool';
+  /** 工具调用 ID（用于配对 tool_use 与 tool_result） */
+  toolCallId: string;
+  /** 工具行渲染信息 */
+  toolBlock: ToolBlockInfo;
+}
+
+/** TUI 展示消息联合类型（与 session 历史分离，不污染模型上下文） */
+type DisplayMessage = UserDisplayMessage | AssistantDisplayMessage | ToolDisplayMessage;
 
 /**
  * 从动词池随机选取一个
@@ -78,51 +118,18 @@ function sampleCompletionVerb(): string {
 }
 
 /**
- * 将展示级消息转换为模型可用的聊天消息
- * @param messages - 展示级消息列表
- * @returns 模型消息列表
+ * 创建一个注册了全部 6 个工具的注册中心
+ * @returns ToolRegistry 实例
  */
-function toModelMessages(messages: readonly ConversationMessage[]): ChatMessage[] {
-  return messages
-    .filter((message) => message.role !== 'system')
-    .filter((message) => message.role !== 'assistant' || message.content.trim() !== '')
-    .map((message) => ({
-      role: message.role,
-      content: message.content,
-    }));
-}
-
-/**
- * 向指定助手消息追加流块
- * @param messages - 消息列表
- * @param assistantId - 助手消息索引
- * @param chunk - Provider 返回的流块
- * @returns 更新后的消息列表
- */
-function appendToAssistant(
-  messages: readonly ConversationMessage[],
-  assistantId: number,
-  chunk: ChatStreamChunk,
-): ConversationMessage[] {
-  if (chunk.type === 'usage') {
-    return [...messages];
-  }
-
-  return messages.map((message, index) => {
-    if (index !== assistantId || message.role !== 'assistant') {
-      return message;
-    }
-
-    if (chunk.type === 'content' && chunk.delta) {
-      return { ...message, content: message.content + chunk.delta };
-    }
-
-    if (chunk.type === 'thinking' && chunk.delta) {
-      return { ...message, thinking: (message.thinking ?? '') + chunk.delta };
-    }
-
-    return message;
-  });
+function createToolRegistry(): ToolRegistry {
+  const registry = new ToolRegistry();
+  registry.register(new ReadFileTool());
+  registry.register(new WriteFileTool());
+  registry.register(new EditFileTool());
+  registry.register(new BashTool());
+  registry.register(new GlobTool());
+  registry.register(new GrepTool());
+  return registry;
 }
 
 /**
@@ -140,14 +147,18 @@ export function App({
   const terminalSize = useContext(TerminalSizeContext);
   const columns = terminalSize.columns;
 
-  const [messages, setMessages] = useState<ConversationMessage[]>([
-    { role: 'system', content: DEFAULT_SYSTEM_PROMPT },
-  ]);
+  // 展示消息列表（含工具行，与 session 历史分离）
+  const [displayMessages, setDisplayMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [tokenUsage, setTokenUsage] = useState(INITIAL_TOKEN_USAGE);
 
-  // 思考展开状态：键为助手消息在 visibleMessages 中的索引
+  // 会话历史（喂给 Agent / 模型），用 ref 持有避免重渲染
+  const sessionRef = useRef<ConversationSession>(new ConversationSession(DEFAULT_SYSTEM_PROMPT));
+  // 工具注册中心（一次性创建）
+  const registry = useMemo(() => createToolRegistry(), []);
+
+  // 思考展开状态：键为助手展示消息在 displayMessages 中的索引
   const [thinkingExpanded, setThinkingExpanded] = useState<Record<number, boolean>>({});
 
   // 处理中状态相关（轮次级低频状态）
@@ -164,6 +175,8 @@ export function App({
   // 思考开始时间与阶段记录
   const thinkingStartRef = useRef<number>(0);
   const turnStartRef = useRef<number>(0);
+  // 本轮当前正在接收的助手展示消息索引（流式追加目标）
+  const currentAssistantIndexRef = useRef<number>(-1);
 
   /**
    * 清理计时器
@@ -179,27 +192,27 @@ export function App({
    * 切换最近一条助手消息的思考展开状态
    */
   const toggleLastThinking = useCallback((): void => {
-    const visible = messages.filter((message) => message.role !== 'system');
-    // 找到最后一条带思考内容的助手消息
-    let lastAssistantVisibleIndex = -1;
-    for (let i = visible.length - 1; i >= 0; i--) {
-      if (visible[i].role === 'assistant' && visible[i].thinking) {
-        lastAssistantVisibleIndex = i;
+    // 找到最后一条带思考内容的助手展示消息
+    let lastAssistantIndex = -1;
+    for (let i = displayMessages.length - 1; i >= 0; i--) {
+      const msg = displayMessages[i];
+      if (msg.kind === 'assistant' && msg.thinking) {
+        lastAssistantIndex = i;
         break;
       }
     }
-    if (lastAssistantVisibleIndex === -1) {
+    if (lastAssistantIndex === -1) {
       return;
     }
-    const targetIndex = lastAssistantVisibleIndex;
+    const targetIndex = lastAssistantIndex;
     setThinkingExpanded((prev) => ({
       ...prev,
       [targetIndex]: !prev[targetIndex],
     }));
-  }, [messages]);
+  }, [displayMessages]);
 
   /**
-   * 发送用户消息并流式接收助手回复
+   * 发送用户消息并通过 Agent 流式接收回复（含工具调用）
    * @param text - 用户输入文本
    */
   const sendMessage = useCallback(
@@ -217,20 +230,19 @@ export function App({
       setStreamingSignal(false);
       turnStartRef.current = Date.now();
 
-      let currentMessages: ConversationMessage[] = [
-        ...messages,
-        { role: 'user', content: trimmed },
-      ];
-      setMessages(currentMessages);
+      // 用户消息进 session 与展示
+      sessionRef.current.addUserMessage(trimmed);
+      setDisplayMessages((prev) => [...prev, { kind: 'user', content: trimmed }]);
       setInput('');
       setLoading(true);
 
-      const assistantId = currentMessages.length;
-      currentMessages = [
-        ...currentMessages,
-        { role: 'assistant', content: '', thinking: '', streaming: true },
-      ];
-      setMessages(currentMessages);
+      // 追加一条空的 loading 助手消息作为流式接收目标
+      const assistantIndex = displayMessages.length + 1;
+      currentAssistantIndexRef.current = assistantIndex;
+      setDisplayMessages((prev) => [
+        ...prev,
+        { kind: 'assistant', content: '', thinking: '', streaming: true },
+      ]);
 
       // 启动每秒计时器
       clearTimer();
@@ -243,54 +255,132 @@ export function App({
       let currentlyThinking = false;
 
       try {
-        const stream = provider.stream({
-          messages: toModelMessages(currentMessages),
+        const agent = new Agent({
+          provider,
+          registry,
+          session: sessionRef.current,
+          workDir: process.cwd(),
         });
 
-        for await (const chunk of stream) {
-          // 思考状态机：进入/离开 thinking（research.md §5）
-          if (chunk.type === 'thinking' && chunk.delta) {
-            if (!sawThinking) {
-              sawThinking = true;
-              thinkingStartRef.current = Date.now();
-              setThinkingStatus('thinking');
-              currentlyThinking = true;
-            }
-            setStreamingSignal(true);
-          }
-          if (chunk.type === 'content' && chunk.delta) {
-            // 离开思考：若曾思考，计算时长，至少显示 2 秒
-            if (currentlyThinking) {
-              currentlyThinking = false;
-              const duration = Date.now() - thinkingStartRef.current;
-              const minDuration = Math.max(duration, THINKING_MIN_DISPLAY_MS);
-              setThinkingStatus(minDuration);
-            }
-            setStreamingSignal(true);
+        for await (const ev of agent.run()) {
+          switch (ev.type) {
+            case 'thinking_text':
+              // 思考状态机：进入 thinking
+              if (!sawThinking) {
+                sawThinking = true;
+                thinkingStartRef.current = Date.now();
+                setThinkingStatus('thinking');
+                currentlyThinking = true;
+              }
+              setStreamingSignal(true);
+              setDisplayMessages((prev) =>
+                prev.map((msg, i) => {
+                  if (i !== currentAssistantIndexRef.current || msg.kind !== 'assistant') {
+                    return msg;
+                  }
+                  return { ...msg, thinking: (msg.thinking ?? '') + ev.text };
+                }),
+              );
+              break;
+
+            case 'stream_text':
+              // 离开思考：若曾思考，计算时长，至少显示 2 秒
+              if (currentlyThinking) {
+                currentlyThinking = false;
+                const duration = Date.now() - thinkingStartRef.current;
+                const minDuration = Math.max(duration, THINKING_MIN_DISPLAY_MS);
+                setThinkingStatus(minDuration);
+              }
+              setStreamingSignal(true);
+              setDisplayMessages((prev) =>
+                prev.map((msg, i) => {
+                  if (i !== currentAssistantIndexRef.current || msg.kind !== 'assistant') {
+                    return msg;
+                  }
+                  return { ...msg, content: msg.content + ev.text };
+                }),
+              );
+              break;
+
+            case 'tool_use':
+              // 工具调用：插入一条 loading 工具行
+              setDisplayMessages((prev) => [
+                ...prev,
+                {
+                  kind: 'tool',
+                  toolCallId: ev.toolCall.id,
+                  toolBlock: {
+                    toolName: ev.toolCall.name,
+                    argsSummary: formatArgs(ev.toolCall.arguments),
+                    loading: true,
+                  },
+                },
+              ]);
+              break;
+
+            case 'tool_result':
+              // 工具结果：按 toolCallId 找回对应工具行，更新为结束态
+              setDisplayMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.kind !== 'tool' || msg.toolCallId !== ev.toolCallId) {
+                    return msg;
+                  }
+                  return {
+                    ...msg,
+                    toolBlock: {
+                      ...msg.toolBlock,
+                      output: ev.result.output,
+                      isError: ev.result.isError,
+                      elapsed: ev.elapsed,
+                      loading: false,
+                    },
+                  };
+                }),
+              );
+              break;
+
+            case 'usage':
+              setTokenUsage((previous) => ({
+                promptTokens: previous.promptTokens + ev.usage.promptTokens,
+                completionTokens: previous.completionTokens + ev.usage.completionTokens,
+                totalTokens: previous.totalTokens + ev.usage.totalTokens,
+              }));
+              break;
+
+            case 'error':
+              setDisplayMessages((prev) =>
+                prev.map((msg, i) => {
+                  if (i !== currentAssistantIndexRef.current || msg.kind !== 'assistant') {
+                    return msg;
+                  }
+                  return {
+                    ...msg,
+                    content: msg.content + `\n请求失败: ${ev.error.message}`,
+                  };
+                }),
+              );
+              break;
+
+            case 'turn_complete':
+              break;
+
+            default:
+              break;
           }
 
-          currentMessages = appendToAssistant(currentMessages, assistantId, chunk);
-          setMessages(currentMessages);
-
-          if (chunk.type === 'usage' && chunk.usage) {
-            const usage = chunk.usage;
-            setTokenUsage((previous) => ({
-              promptTokens: previous.promptTokens + usage.promptTokens,
-              completionTokens: previous.completionTokens + usage.completionTokens,
-              totalTokens: previous.totalTokens + usage.totalTokens,
-            }));
-          }
-
-          // 让出事件循环，确保每个 chunk 都能被渲染到终端
+          // 让出事件循环，确保每个事件都能被渲染到终端
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        currentMessages = appendToAssistant(currentMessages, assistantId, {
-          type: 'content',
-          delta: `请求失败: ${message}`,
-        });
-        setMessages(currentMessages);
+        setDisplayMessages((prev) =>
+          prev.map((msg, i) => {
+            if (i !== currentAssistantIndexRef.current || msg.kind !== 'assistant') {
+              return msg;
+            }
+            return { ...msg, content: msg.content + `\n请求失败: ${message}` };
+          }),
+        );
       } finally {
         clearTimer();
         // 切换为完成式（如 Brewed for 7s）
@@ -301,17 +391,19 @@ export function App({
         setCompletionText(`${sampleCompletionVerb()} for ${totalSeconds}s`);
         setThinkingStatus(null);
 
-        currentMessages = currentMessages.map((message, index) => {
-          if (index !== assistantId || message.role !== 'assistant') {
-            return message;
-          }
-          return { ...message, streaming: false };
-        });
-        setMessages(currentMessages);
+        // 结束当前助手消息的流式态
+        setDisplayMessages((prev) =>
+          prev.map((msg, i) => {
+            if (i !== currentAssistantIndexRef.current || msg.kind !== 'assistant') {
+              return msg;
+            }
+            return { ...msg, streaming: false };
+          }),
+        );
         setLoading(false);
       }
     },
-    [provider, loading, messages, clearTimer],
+    [provider, loading, displayMessages.length, registry, clearTimer],
   );
 
   useInput((inputKey, key) => {
@@ -348,7 +440,6 @@ export function App({
     return () => clearTimer();
   }, [clearTimer]);
 
-  const visibleMessages = messages.filter((message) => message.role !== 'system');
   const cwd = process.cwd();
   const resolvedVersion = version || APP_VERSION;
 
@@ -365,7 +456,7 @@ export function App({
       {/* 消息区：无外层边框，避免与欢迎页双重边框 */}
       <Box flexDirection="column" flexGrow={1} marginTop={1}>
         <ScrollBox stickyScroll>
-          {visibleMessages.length === 0 ? (
+          {displayMessages.length === 0 ? (
             <Box padding={2} justifyContent="center" alignItems="center">
               <Text color={theme.dim} italic>
                 输入消息开始对话...
@@ -373,17 +464,30 @@ export function App({
             </Box>
           ) : (
             <Box flexDirection="column">
-              {visibleMessages.map((msg, index) => {
-                if (msg.role === 'user') {
+              {displayMessages.map((msg, index) => {
+                if (msg.kind === 'user') {
                   return <UserMessage key={index} content={msg.content} />;
+                }
+                if (msg.kind === 'tool') {
+                  return (
+                    <ToolBlock
+                      key={index}
+                      toolName={msg.toolBlock.toolName}
+                      argsSummary={msg.toolBlock.argsSummary}
+                      output={msg.toolBlock.output}
+                      isError={msg.toolBlock.isError}
+                      elapsed={msg.toolBlock.elapsed}
+                      loading={msg.toolBlock.loading}
+                    />
+                  );
                 }
                 // 助手消息：仅最后一条（流式/最近完成）附带 completionText
                 const isLastAssistant =
-                  index === visibleMessages.length - 1 ||
-                  (msg.role === 'assistant' &&
-                    visibleMessages
+                  index === displayMessages.length - 1 ||
+                  (msg.kind === 'assistant' &&
+                    displayMessages
                       .slice(index + 1)
-                      .every((m) => m.role !== 'assistant'));
+                      .every((m) => m.kind !== 'assistant'));
                 return (
                   <AssistantMessage
                     key={index}

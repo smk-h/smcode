@@ -1,0 +1,78 @@
+/**
+ * =====================================================
+ * Copyright © sumu. 2026-present. Tech. Co., Ltd. All rights reserved.
+ * File name  : tools/registry.ts
+ * Author     : sumu
+ * Date       : 2026/07/02
+ * Version    : 0.0.0
+ * Description: 工具注册中心，集中登记、按名查找、导出 OpenAI 形态工具列表
+ * ======================================================
+ */
+
+import type { Tool } from './types.js';
+
+/** OpenAI Chat Completions tools 形态的单项定义 */
+export interface OpenAIToolDefinition {
+  /** 固定为 function */
+  readonly type: 'function';
+  /** 函数定义 */
+  readonly function: {
+    readonly name: string;
+    readonly description: string;
+    readonly parameters: Record<string, unknown>;
+  };
+}
+
+/**
+ * 工具注册中心
+ *
+ * 集中登记所有工具实例，支持按名查找，并能把全部工具导出为
+ * OpenAI Chat Completions 认得的 tools 形态。
+ */
+export class ToolRegistry {
+  /** 内部按工具名索引 */
+  private readonly _tools: Map<string, Tool> = new Map();
+
+  /**
+   * 登记一个工具
+   * @param tool - 工具实例
+   */
+  public register(tool: Tool): void {
+    this._tools.set(tool.name, tool);
+  }
+
+  /**
+   * 按名查找工具
+   * @param name - 工具名
+   * @returns 工具实例，未登记时返回 undefined
+   */
+  public get(name: string): Tool | undefined {
+    return this._tools.get(name);
+  }
+
+  /**
+   * 列出全部已登记工具
+   * @returns 工具实例数组
+   */
+  public listTools(): Tool[] {
+    return [...this._tools.values()];
+  }
+
+  /**
+   * 导出为 OpenAI Chat Completions tools 形态
+   *
+   * 每个工具包成 { type: 'function', function: { name, description, parameters } }。
+   *
+   * @returns OpenAI tools 定义数组
+   */
+  public getToolsForOpenAI(): OpenAIToolDefinition[] {
+    return [...this._tools.values()].map((tool) => ({
+      type: 'function' as const,
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.schema(),
+      },
+    }));
+  }
+}
