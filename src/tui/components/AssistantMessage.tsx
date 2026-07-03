@@ -55,6 +55,12 @@ function formatContent(content: string): readonly string[] {
  * ● 圆点左对齐，思考行前不重复 ●）。其下是 ● 圆点行（2 字符边沟）+ 内容区。
  * 轮次结束时由 completionText 渲染完成态行（✻ 前缀，与 ❯/● 同列）。
  *
+ * 渲染规则：
+ * - 无正文、非流式、无思考 → 整个组件返回 null（不渲染空白圆点）
+ * - 仅有思考、无正文、非流式 → 只渲染思考指示器，不画 ● 圆点行
+ *   （多轮工具调用中，模型先思考再直接调工具的轮次会留下空白圆点）
+ * - 有正文或流式中 → 渲染 ● 圆点行
+ *
  * @param props - 组件属性
  * @returns React 元素
  */
@@ -65,7 +71,7 @@ function AssistantMessageComponent({
   onToggleThinking,
   streaming,
   completionText,
-}: AssistantMessageProps): React.JSX.Element {
+}: AssistantMessageProps): React.JSX.Element | null {
   const hasThinking = thinking !== undefined && thinking.length > 0;
   const indicatorProps: ThinkingIndicatorProps | null =
     hasThinking && onToggleThinking
@@ -77,26 +83,39 @@ function AssistantMessageComponent({
         }
       : null;
 
+  // 无正文、非流式、无思考时整个组件不渲染——避免留下只有 ● 圆点的空行
+  // （多轮工具调用中，模型直接请求工具不说话的轮次会产出这样的空段）
+  const hasContent = content.trim().length > 0;
+  if (!hasContent && !streaming && !indicatorProps) {
+    return null;
+  }
+
+  // ● 圆点行仅在「有正文」或「流式接收中」时渲染——仅有思考而无正文时
+  // 只显示思考指示器，不画空圆点行（避免思考后紧跟工具行的轮次留下空白圆点）
+  const showBulletRow = hasContent || streaming;
+
   return (
     <Box flexDirection="column" width="100%">
       {/* 思考指示器：独立成行，渲染在 ● 圆点行之前 */}
       {indicatorProps && <ThinkingIndicator {...indicatorProps} />}
 
-      {/* ● 圆点行：2 字符边沟 + 内容区 */}
-      <Box flexDirection="row" alignItems="flex-start" width="100%">
-        <Box width={ICON_GUTTER_WIDTH} flexShrink={0}>
-          <Text color={theme.assistantBullet}>{ASSISTANT_BULLET}</Text>
+      {/* ● 圆点行：2 字符边沟 + 内容区（无正文且非流式时不渲染） */}
+      {showBulletRow && (
+        <Box flexDirection="row" alignItems="flex-start" width="100%">
+          <Box width={ICON_GUTTER_WIDTH} flexShrink={0}>
+            <Text color={theme.assistantBullet}>{ASSISTANT_BULLET}</Text>
+          </Box>
+          <Box flexDirection="column" flexGrow={1} paddingRight={1}>
+            {hasContent ? (
+              formatContent(content).map((line, index) => (
+                <Text key={index}>{line}</Text>
+              ))
+            ) : streaming ? (
+              <Text color={theme.dim}>...</Text>
+            ) : null}
+          </Box>
         </Box>
-        <Box flexDirection="column" flexGrow={1} paddingRight={1}>
-          {content ? (
-            formatContent(content).map((line, index) => (
-              <Text key={index}>{line}</Text>
-            ))
-          ) : streaming ? (
-            <Text color={theme.dim}>...</Text>
-          ) : null}
-        </Box>
-      </Box>
+      )}
 
       {/* 完成态行：✻ 前缀与 ❯/● 同列 */}
       {completionText && (
