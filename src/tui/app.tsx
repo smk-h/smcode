@@ -29,6 +29,7 @@ import { StatusIndicator, type ThinkingStatus } from './components/StatusIndicat
 import { UserMessage } from './components/UserMessage.js';
 import { WelcomeScreen } from './components/WelcomeScreen.js';
 import { ToolBlock, formatArgs, type ToolBlockInfo } from './ToolBlock.js';
+import { ICON_GUTTER_WIDTH } from './constants/figures.js';
 import { theme } from './theme.js';
 
 import {
@@ -149,17 +150,24 @@ export function App({
 
   // 展示消息列表（含工具行，与 session 历史分离）
   const [displayMessages, setDisplayMessages] = useState<DisplayMessage[]>([]);
+  // ch05：displayMessages 的 ref 镜像——异步事件循环中读取最新长度，避免闭包过期
+  const displayMessagesRef = useRef(displayMessages);
+  displayMessagesRef.current = displayMessages;
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [tokenUsage, setTokenUsage] = useState(INITIAL_TOKEN_USAGE);
+  // ch05 新增：当前 ReAct 循环迭代轮次（turn_complete 事件驱动 +1）
+  const [iteration, setIteration] = useState(0);
 
   // 会话历史（喂给 Agent / 模型），用 ref 持有避免重渲染
   const sessionRef = useRef<ConversationSession>(new ConversationSession(DEFAULT_SYSTEM_PROMPT));
   // 工具注册中心（一次性创建）
   const registry = useMemo(() => createToolRegistry(), []);
 
-  // 思考展开状态：键为助手展示消息在 displayMessages 中的索引
-  const [thinkingExpanded, setThinkingExpanded] = useState<Record<number, boolean>>({});
+  // 详情展开模式（对标 Claude Code 的 transcript/verbose 模式）：
+  // false=折叠（默认），工具结果与思考正文都不展开，只显示标题行；
+  // true=展开，所有工具结果正文与所有思考正文一并显示。ctrl+o 切换。
+  const [verbose, setVerbose] = useState(false);
 
   // 处理中状态相关（轮次级低频状态）
   const [statusVerb, setStatusVerb] = useState('');
@@ -177,6 +185,8 @@ export function App({
   const turnStartRef = useRef<number>(0);
   // 本轮当前正在接收的助手展示消息索引（流式追加目标）
   const currentAssistantIndexRef = useRef<number>(-1);
+  // ch05 新增：本轮取消控制器——流式态 Esc/Ctrl+C 调 abort()，空闲态退出程序
+  const abortRef = useRef<AbortController | null>(null);
 
   /**
    * 清理计时器
@@ -189,27 +199,14 @@ export function App({
   }, []);
 
   /**
-   * 切换最近一条助手消息的思考展开状态
+   * 切换详情展开模式（对标 Claude Code 的 ctrl+o transcript）
+   *
+   * 单一全局开关：开 → 所有工具结果正文与所有思考正文一并显示；
+   * 关 → 折叠，只显示工具标题行与思考提示行。
    */
-  const toggleLastThinking = useCallback((): void => {
-    // 找到最后一条带思考内容的助手展示消息
-    let lastAssistantIndex = -1;
-    for (let i = displayMessages.length - 1; i >= 0; i--) {
-      const msg = displayMessages[i];
-      if (msg.kind === 'assistant' && msg.thinking) {
-        lastAssistantIndex = i;
-        break;
-      }
-    }
-    if (lastAssistantIndex === -1) {
-      return;
-    }
-    const targetIndex = lastAssistantIndex;
-    setThinkingExpanded((prev) => ({
-      ...prev,
-      [targetIndex]: !prev[targetIndex],
-    }));
-  }, [displayMessages]);
+  const toggleVerbose = useCallback((): void => {
+    setVerbose((v) => !v);
+  }, []);
 
   /**
    * 发送用户消息并通过 Agent 流式接收回复（含工具调用）
@@ -228,7 +225,10 @@ export function App({
       setThinkingStatus(null);
       setCompletionText(undefined);
       setStreamingSignal(false);
+      setIteration(0);
       turnStartRef.current = Date.now();
+      // ch05：为本轮循环建取消控制器
+      abortRef.current = new AbortController();
 
       // 用户消息进 session 与展示
       sessionRef.current.addUserMessage(trimmed);
@@ -236,13 +236,11 @@ export function App({
       setInput('');
       setLoading(true);
 
-      // 追加一条空的 loading 助手消息作为流式接收目标
-      const assistantIndex = displayMessages.length + 1;
-      currentAssistantIndexRef.current = assistantIndex;
-      setDisplayMessages((prev) => [
-        ...prev,
-        { kind: 'assistant', content: '', thinking: '', streaming: true },
-      ]);
+      // ch05：不再预先创建固定 assistant 段。改为「按需建段」——每当
+      // 需要写入 assistant 文本（thinking/stream_text/error）且当前无活跃
+      // 段时，append 一条新 assistant 段，使多轮文本与工具行按真实发生顺序
+      // 交错排列（preamble → 工具行 → 结果 → 下一轮 preamble …）。
+      currentAssistantIndexRef.current = -1;
 
       // 启动每秒计时器
       clearTimer();
@@ -254,12 +252,32 @@ export function App({
       // 本地标记当前是否仍处于 thinking 阶段（避免闭包内读到过期的 state）
       let currentlyThinking = false;
 
+      /**
+       * 确保存在一个活跃的 assistant 段——若无则 append 一条新的
+       *
+       * 多轮循环中每轮的 preamble 都要落成独立段，且排在上一轮工具行之后；
+       * 工具行 push 后会把 currentAssistantIndexRef 置 -1，下次写文本时
+       * 触发新建段，保证顺序正确。
+       */
+      const ensureAssistantSegment = (): void => {
+        if (currentAssistantIndexRef.current !== -1) {
+          return;
+        }
+        const newIndex = displayMessagesRef.current.length;
+        currentAssistantIndexRef.current = newIndex;
+        setDisplayMessages((prev) => [
+          ...prev,
+          { kind: 'assistant', content: '', thinking: '', streaming: true },
+        ]);
+      };
+
       try {
         const agent = new Agent({
           provider,
           registry,
           session: sessionRef.current,
           workDir: process.cwd(),
+          abortSignal: abortRef.current?.signal,
         });
 
         for await (const ev of agent.run()) {
@@ -273,6 +291,7 @@ export function App({
                 currentlyThinking = true;
               }
               setStreamingSignal(true);
+              ensureAssistantSegment();
               setDisplayMessages((prev) =>
                 prev.map((msg, i) => {
                   if (i !== currentAssistantIndexRef.current || msg.kind !== 'assistant') {
@@ -292,6 +311,7 @@ export function App({
                 setThinkingStatus(minDuration);
               }
               setStreamingSignal(true);
+              ensureAssistantSegment();
               setDisplayMessages((prev) =>
                 prev.map((msg, i) => {
                   if (i !== currentAssistantIndexRef.current || msg.kind !== 'assistant') {
@@ -303,7 +323,21 @@ export function App({
               break;
 
             case 'tool_use':
-              // 工具调用：插入一条 loading 工具行
+              // 工具调用：先把当前活跃段标记为已结束（streaming=false），再插入
+              // loading 工具行——使下一段 assistant 文本新建在工具行之后，保证
+              // 多轮 preamble → 工具行 → 结果 → 下一轮 preamble 的顺序正确。
+              if (currentAssistantIndexRef.current !== -1) {
+                const closedIndex = currentAssistantIndexRef.current;
+                setDisplayMessages((prev) =>
+                  prev.map((msg, i) => {
+                    if (i !== closedIndex || msg.kind !== 'assistant') {
+                      return msg;
+                    }
+                    return { ...msg, streaming: false };
+                  }),
+                );
+                currentAssistantIndexRef.current = -1;
+              }
               setDisplayMessages((prev) => [
                 ...prev,
                 {
@@ -348,6 +382,7 @@ export function App({
               break;
 
             case 'error':
+              ensureAssistantSegment();
               setDisplayMessages((prev) =>
                 prev.map((msg, i) => {
                   if (i !== currentAssistantIndexRef.current || msg.kind !== 'assistant') {
@@ -362,6 +397,12 @@ export function App({
               break;
 
             case 'turn_complete':
+              // ch05：每轮迭代完成，轮次 +1（驱动动态区迭代进度展示）
+              setIteration((i) => i + 1);
+              break;
+
+            case 'loop_complete':
+              // ch05：整个 ReAct 循环结束，进入收尾（finally 块统一回空闲态）
               break;
 
             default:
@@ -390,15 +431,26 @@ export function App({
         );
         setCompletionText(`${sampleCompletionVerb()} for ${totalSeconds}s`);
         setThinkingStatus(null);
+        // ch05：循环结束，清空迭代轮次与取消控制器
+        setIteration(0);
+        abortRef.current = null;
 
-        // 结束当前助手消息的流式态
+        // 收尾：关闭所有 assistant 段的流式态，并剔除既无正文又无思考的空段
+        // （「按需建段」机制下，模型直接请求工具而不说话的轮次会留下占位空段，
+        //   不应展示——否则只剩一个孤零零的 ● 圆点）
         setDisplayMessages((prev) =>
-          prev.map((msg, i) => {
-            if (i !== currentAssistantIndexRef.current || msg.kind !== 'assistant') {
-              return msg;
-            }
-            return { ...msg, streaming: false };
-          }),
+          prev
+            .map((msg) =>
+              msg.kind === 'assistant' ? { ...msg, streaming: false } : msg,
+            )
+            .filter((msg) => {
+              if (msg.kind !== 'assistant') {
+                return true;
+              }
+              const hasContent = msg.content.trim().length > 0;
+              const hasThinking = (msg.thinking ?? '').length > 0;
+              return hasContent || hasThinking;
+            }),
         );
         setLoading(false);
       }
@@ -407,14 +459,25 @@ export function App({
   );
 
   useInput((inputKey, key) => {
+    // ch05：Ctrl+C 区分流式态/空闲态——流式态中断本轮循环、不退出；空闲态退出程序
     if (key.ctrl && inputKey === 'c') {
-      exit();
+      if (loading) {
+        abortRef.current?.abort();
+      } else {
+        exit();
+      }
       return;
     }
 
-    // ctrl+o：切换最近一条助手消息的思考展开状态
+    // ch05：Esc 在流式态中断当前循环（与 Ctrl+C 同效），空闲态忽略
+    if (key.escape && loading) {
+      abortRef.current?.abort();
+      return;
+    }
+
+    // ctrl+o：切换详情展开模式（所有工具结果 + 思考正文一并展开/折叠）
     if (key.ctrl && inputKey === 'o') {
-      toggleLastThinking();
+      toggleVerbose();
       return;
     }
 
@@ -478,6 +541,7 @@ export function App({
                       isError={msg.toolBlock.isError}
                       elapsed={msg.toolBlock.elapsed}
                       loading={msg.toolBlock.loading}
+                      expanded={verbose}
                     />
                   );
                 }
@@ -493,8 +557,8 @@ export function App({
                     key={index}
                     content={msg.content}
                     thinking={msg.thinking}
-                    expanded={thinkingExpanded[index] ?? false}
-                    onToggleThinking={toggleLastThinking}
+                    expanded={verbose}
+                    onToggleThinking={toggleVerbose}
                     streaming={msg.streaming}
                     completionText={
                       !msg.streaming && isLastAssistant && completionText
@@ -504,6 +568,16 @@ export function App({
                   />
                 );
               })}
+
+              {/* ch05：迭代轮次（多轮循环时显示，第 1 轮不显示避免噪音） */}
+              {loading && iteration > 1 && (
+                <Box flexDirection="row" width="100%">
+                  <Box width={ICON_GUTTER_WIDTH} flexShrink={0} />
+                  <Box flexGrow={1} paddingRight={1}>
+                    <Text color={theme.dim}>↻ iteration {iteration}</Text>
+                  </Box>
+                </Box>
+              )}
 
               {/* 处理中动态提示行（加载时显示） */}
               {loading && (
@@ -526,7 +600,13 @@ export function App({
       <InputBar
         value={input}
         disabled={loading}
-        shortcutHint={loading ? 'esc to interrupt' : '? for shortcuts'}
+        shortcutHint={
+          loading
+            ? 'esc to interrupt'
+            : verbose
+              ? 'ctrl+o to collapse'
+              : 'ctrl+o to expand'
+        }
       />
     </Box>
   );

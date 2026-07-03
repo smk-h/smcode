@@ -12,6 +12,19 @@
 import type { ToolCall, TokenUsage } from '../provider/types.js';
 import type { ToolResult } from '../tools/types.js';
 
+/** ReAct 循环结束的原因 */
+export type LoopStopReason =
+  /** 自然完成——模型给出无工具调用的纯文本 */
+  | 'end_turn'
+  /** 触及迭代上限（兜底安全网） */
+  | 'max_iterations'
+  /** 用户取消（Esc / Ctrl+C 中断本轮） */
+  | 'interrupted'
+  /** 连续请求未知工具达阈值 */
+  | 'unknown_tools'
+  /** 流出错（模型流返回错误） */
+  | 'error';
+
 /** Agent 运行过程中产出的事件 */
 export type AgentEvent =
   /** 助手正文文本增量 */
@@ -30,7 +43,9 @@ export type AgentEvent =
     }
   /** token 用量统计 */
   | { type: 'usage'; usage: TokenUsage }
-  /** 本轮对话完成（含纯文本与工具闭环两种情形） */
+  /** 一次 stream 调用（一轮迭代）完成——多轮循环里每轮结束 yield 一次，驱动 TUI 轮次计数 */
   | { type: 'turn_complete' }
+  /** 整个 ReAct 循环结束——驱动 TUI 回空闲态，stopReason 区分停止条件 */
+  | { type: 'loop_complete'; stopReason: LoopStopReason }
   /** 运行出错（兜底，N3） */
   | { type: 'error'; error: Error };

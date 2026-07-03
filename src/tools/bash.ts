@@ -97,6 +97,8 @@ export class BashTool implements Tool {
   public readonly name = 'Bash';
   /** 给模型看的描述 */
   public readonly description = BASH_DESCRIPTION;
+  /** 安全分类：可执行任意副作用命令，串行执行 */
+  public readonly category = 'command' as const;
 
   /**
    * 返回 OpenAI function parameters 形态的 JSON Schema

@@ -52,6 +52,9 @@ function globToRegex(pattern: string): RegExp {
   return new RegExp(re + '$');
 }
 
+/** 工具安全分类——保序分批的依据：read 并发 / write·command 串行 */
+export type ToolCategory = 'read' | 'write' | 'command';
+
 /** 工具结果：成功内容或错误信息，永不抛异常 */
 export interface ToolResult {
   /** 输出文本（成功内容或错误描述） */
@@ -72,6 +75,8 @@ export interface Tool {
   readonly name: string;
   /** 给模型看的描述 */
   readonly description: string;
+  /** ch05 新增：安全分类（read 并发 / write·command 串行），保序分批的依据 */
+  readonly category: ToolCategory;
   /** OpenAI function parameters 形态的 JSON Schema */
   schema(): Record<string, unknown>;
   /** 执行入口，永远 resolve ToolResult，不 reject */

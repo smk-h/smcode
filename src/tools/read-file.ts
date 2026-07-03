@@ -32,6 +32,8 @@ export class ReadFileTool implements Tool {
   public readonly name = 'ReadFile';
   /** 给模型看的描述 */
   public readonly description = READ_FILE_DESCRIPTION;
+  /** 安全分类：只读，可并发执行 */
+  public readonly category = 'read' as const;
 
   /**
    * 返回 OpenAI function parameters 形态的 JSON Schema

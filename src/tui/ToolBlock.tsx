@@ -33,6 +33,8 @@ export interface ToolBlockInfo {
   elapsed?: number;
   /** 是否仍在执行中 */
   loading?: boolean;
+  /** 结果输出是否展开（默认 false 折叠，ctrl+o 切换）；loading 态忽略此字段 */
+  expanded?: boolean;
 }
 
 /** 参数摘要最大长度 */
@@ -77,9 +79,10 @@ function truncate(s: string, maxLen: number): string {
 /**
  * 单个工具行渲染
  *
- * loading 态：`● ToolName args`（● 与助手消息圆点同列）
- * 结束态：`✻ ToolName args (Ns)` 或 `✗ ToolName args (Ns)`（错误），
- * 其下缩进一行 dim 色显示结果摘要（截断到 500 字符）。
+ * loading 态：`● ToolName args`（● 与助手圆点同列）
+ * 结束态（默认折叠）：`✻ ToolName args (Ns)` 或 `✗ ToolName args (Ns)`（错误），
+ *   不显示结果正文——结果默认折叠，按 ctrl+o 展开最近一回合后才显示。
+ * 结束态（展开）：其下缩进一行 dim 色显示结果摘要（截断到 500 字符）。
  *
  * @param props - 组件属性
  * @returns React 元素
@@ -91,6 +94,7 @@ function ToolBlockComponent({
   isError,
   elapsed,
   loading,
+  expanded,
 }: ToolBlockInfo): React.JSX.Element {
   // loading：品牌橙 ●（与助手圆点共用装订线列）
   if (loading) {
@@ -128,8 +132,8 @@ function ToolBlockComponent({
           </Text>
         </Box>
       </Box>
-      {/* 结果摘要：缩进对齐内容区，dim 色，截断到 500 字符 */}
-      {output && (
+      {/* 结果正文：仅展开时显示（默认折叠，ctrl+o 切换） */}
+      {expanded && output && (
         <Box flexDirection="row" width="100%">
           <Box width={ICON_GUTTER_WIDTH} flexShrink={0} />
           <Box flexGrow={1} paddingRight={1}>

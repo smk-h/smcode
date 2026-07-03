@@ -138,6 +138,24 @@ export class ConversationSession {
   }
 
   /**
+   * 写入 <system-reminder> 包裹的 user 消息
+   *
+   * ch05 接口预留：本章默认路径不调用，为后续 Plan Mode 等场景
+   * 注入结构化系统提醒先就位，避免后续章节返工。
+   *
+   * @param content - 提醒正文（将被 <system-reminder> 标签包裹）
+   */
+  public addSystemReminder(content: string): void {
+    this._messages = [
+      ...this._messages,
+      {
+        role: 'user',
+        content: `<system-reminder>\n${content}\n</system-reminder>`,
+      },
+    ];
+  }
+
+  /**
    * 获取用于模型调用的消息历史
    *
    * 把 ConversationMessage 映射为 OpenAI Chat Completions 认得的形态：

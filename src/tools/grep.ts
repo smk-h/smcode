@@ -117,6 +117,8 @@ export class GrepTool implements Tool {
   public readonly name = 'Grep';
   /** 给模型看的描述 */
   public readonly description = GREP_DESCRIPTION;
+  /** 安全分类：只读，可并发执行 */
+  public readonly category = 'read' as const;
 
   /**
    * 返回 OpenAI function parameters 形态的 JSON Schema

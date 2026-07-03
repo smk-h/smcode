@@ -27,6 +27,8 @@ export class EditFileTool implements Tool {
   public readonly name = 'EditFile';
   /** 给模型看的描述 */
   public readonly description = EDIT_FILE_DESCRIPTION;
+  /** 安全分类：有副作用，串行执行 */
+  public readonly category = 'write' as const;
 
   /**
    * 返回 OpenAI function parameters 形态的 JSON Schema
