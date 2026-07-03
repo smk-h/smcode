@@ -1,0 +1,78 @@
+/**
+ * =====================================================
+ * Copyright © sumu. 2026-present. Tech. Co., Ltd. All rights reserved.
+ * File name  : commands/types.ts
+ * Author     : sumu
+ * Date       : 2026/07/03
+ * Version    : 0.0.0
+ * Description: 斜杠命令系统的类型定义（命令联合类型 / 建议项 / 执行上下文）
+ * ======================================================
+ */
+
+import type { TokenUsage } from '../provider/types.js';
+
+/** 两类命令共享的基类字段（对齐 Claude Code CommandBase） */
+export interface CommandBase {
+  /** 命令唯一标识（不含 /），如 "clear" */
+  name: string;
+  /** 别名列表（可选），如 ["cls"]；命中别名时菜单展示 "(别名)" */
+  aliases?: string[];
+  /** 一句话描述，显示在菜单右列 */
+  description: string;
+  /** 是否从菜单隐藏（本章内置命令均不隐藏，预留扩展） */
+  isHidden?: boolean;
+}
+
+/** 本地命令：带副作用，不经过模型（如 clear / help / status） */
+export interface LocalCommand extends CommandBase {
+  /** 命令类型判别字段 */
+  type: 'local';
+  /**
+   * 执行体，接收命令上下文
+   * @param ctx - app 注入的最小能力集
+   * @returns 若返回字符串，则作为助手消息追加到展示区；返回 void 表示 handler 已自行改状态
+   */
+  handler: (ctx: CommandContext) => void | string;
+}
+
+/** 提示注入命令：把 prompt 当用户消息发给模型 */
+export interface PromptCommand extends CommandBase {
+  /** 命令类型判别字段 */
+  type: 'prompt';
+  /** 注入的用户消息文本 */
+  prompt: string;
+}
+
+/** 斜杠命令 = 本地命令 | 提示注入命令（判别联合，靠 type 字段窄化） */
+export type SlashCommand = LocalCommand | PromptCommand;
+
+/** 一条命中建议，携带命令对象与命中别名（用于展示 "(别名)"） */
+export interface CommandSuggestion {
+  /** 命中的命令对象 */
+  command: SlashCommand;
+  /** 命中的别名（仅当用户输入匹配的是别名时填） */
+  matchedAlias?: string;
+}
+
+/**
+ * 本地命令执行上下文：app.tsx 注入的最小能力集
+ *
+ * 把本地命令 handler 需要读写 app 状态的能力收敛成一个对象，
+ * 避免直接耦合整个 App 组件，便于测试与后续扩展。
+ */
+export interface CommandContext {
+  /** 清空展示消息列表（/clear 用） */
+  clearDisplayMessages: () => void;
+  /** 重置会话历史（/clear 用，内部重建 ConversationSession） */
+  resetSession: () => void;
+  /** 当前 token 用量（/status 用） */
+  tokenUsage: TokenUsage;
+  /** 当前 Provider 显示名（/status 用） */
+  providerName: string;
+  /** 当前模型名（/status 用） */
+  modelName: string;
+  /** 当前 ReAct 循环迭代轮次（/status 用） */
+  iteration: number;
+  /** 全部命令列表（/help 用） */
+  commands: readonly SlashCommand[];
+}

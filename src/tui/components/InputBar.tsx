@@ -13,7 +13,10 @@
 import React, { memo } from 'react';
 import { Box, Text } from '@smai-kit/smink';
 
+import { CommandSuggestionList } from './CommandSuggestionList.js';
 import { USER_POINTER } from '../constants/figures.js';
+import { getCommandQuery } from '../../commands/registry.js';
+import type { CommandSuggestion } from '../../commands/types.js';
 import { theme } from '../theme.js';
 
 /** InputBar 组件属性 */
@@ -26,13 +29,20 @@ export interface InputBarProps {
   placeholder?: string;
   /** 底部左侧快捷键提示 */
   shortcutHint?: string;
+  /** 斜杠命令建议列表（非空时替换底部快捷提示行为命令菜单） */
+  suggestions?: CommandSuggestion[];
+  /** 当前选中建议项索引（-1 表无选中） */
+  selectedSuggestion?: number;
 }
 
 /**
  * 底部输入框与快捷提示
  *
  * 上下两条灰白边界线（single 样式，theme.dim），左侧显示 ❯ 提示符，
- * 占位符提示输入内容。下方左侧显示快捷键提示，右侧显示发送/等待状态。
+ * 占位符提示输入内容。底部区域有两种形态（对齐 Claude Code PromptInputFooter
+ * 的替换语义）：
+ * - 有命令建议时：渲染 CommandSuggestionList 菜单（位于输入框下方）
+ * - 无命令建议时：显示快捷键提示行（左侧快捷键 + 右侧发送/等待状态）
  *
  * @param props - 组件属性
  * @returns React 元素
@@ -42,12 +52,15 @@ function InputBarComponent({
   disabled,
   placeholder,
   shortcutHint,
+  suggestions,
+  selectedSuggestion,
 }: InputBarProps): React.JSX.Element {
   const defaultPlaceholder = disabled
     ? '等待回复中...'
     : '输入消息，按 Enter 发送';
   const inputPlaceholder = placeholder ?? defaultPlaceholder;
   const hint = shortcutHint ?? '? for shortcuts';
+  const hasSuggestions = (suggestions?.length ?? 0) > 0;
 
   return (
     <Box flexDirection="column" marginTop={1} flexShrink={0}>
@@ -77,13 +90,22 @@ function InputBarComponent({
         )}
       </Box>
 
-      {/* 底部快捷提示：左侧快捷键，右侧发送/等待状态 */}
-      <Box justifyContent="space-between" paddingX={1}>
-        <Text color={theme.dim}>{hint}</Text>
-        <Text color={theme.dim}>
-          {disabled ? 'esc to interrupt' : 'Enter 发送'}
-        </Text>
-      </Box>
+      {/* 底部区域：有命令建议时渲染菜单（对齐 Claude Code PromptInputFooter 替换语义），
+          否则显示快捷键提示行 */}
+      {hasSuggestions ? (
+        <CommandSuggestionList
+          suggestions={suggestions!}
+          selectedIndex={selectedSuggestion ?? -1}
+          query={getCommandQuery(value)}
+        />
+      ) : (
+        <Box justifyContent="space-between" paddingX={1}>
+          <Text color={theme.dim}>{hint}</Text>
+          <Text color={theme.dim}>
+            {disabled ? 'esc to interrupt' : 'Enter 发送'}
+          </Text>
+        </Box>
+      )}
     </Box>
   );
 }

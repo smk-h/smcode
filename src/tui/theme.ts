@@ -31,6 +31,8 @@ export const theme = {
   clawdBackground: 'rgb(0,0,0)',
   /** 处理中状态行文本色 */
   statusText: 'ansi:blueBright',
+  /** 斜杠命令菜单选中行高亮色（对齐 Claude Code darkTheme.suggestion 浅蓝紫） */
+  suggestion: 'rgb(177,185,249)',
   /** 错误颜色（卡顿变红目标色） */
   error: 'ansi:red',
   /** 输入框边界线灰白色 */

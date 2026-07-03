@@ -28,6 +28,12 @@ import { InputBar } from './components/InputBar.js';
 import { StatusIndicator, type ThinkingStatus } from './components/StatusIndicator.js';
 import { UserMessage } from './components/UserMessage.js';
 import { WelcomeScreen } from './components/WelcomeScreen.js';
+import {
+  generateCommandSuggestions,
+  getCommands,
+  parseSlashCommand,
+} from '../commands/registry.js';
+import type { CommandContext, CommandSuggestion, SlashCommand } from '../commands/types.js';
 import { ToolBlock, formatArgs, type ToolBlockInfo } from './ToolBlock.js';
 import { ICON_GUTTER_WIDTH } from './constants/figures.js';
 import { theme } from './theme.js';
@@ -68,7 +74,7 @@ const INITIAL_TOKEN_USAGE: TokenUsage = {
 };
 
 /** 展示消息：用户文本 */
-interface UserDisplayMessage {
+export interface UserDisplayMessage {
   /** 消息种类 */
   kind: 'user';
   /** 文本内容 */
@@ -76,7 +82,7 @@ interface UserDisplayMessage {
 }
 
 /** 展示消息：助手文本（含思考） */
-interface AssistantDisplayMessage {
+export interface AssistantDisplayMessage {
   /** 消息种类 */
   kind: 'assistant';
   /** 正文内容 */
@@ -88,7 +94,7 @@ interface AssistantDisplayMessage {
 }
 
 /** 展示消息：工具行（loading / 结束态） */
-interface ToolDisplayMessage {
+export interface ToolDisplayMessage {
   /** 消息种类 */
   kind: 'tool';
   /** 工具调用 ID（用于配对 tool_use 与 tool_result） */
@@ -98,7 +104,7 @@ interface ToolDisplayMessage {
 }
 
 /** TUI 展示消息联合类型（与 session 历史分离，不污染模型上下文） */
-type DisplayMessage = UserDisplayMessage | AssistantDisplayMessage | ToolDisplayMessage;
+export type DisplayMessage = UserDisplayMessage | AssistantDisplayMessage | ToolDisplayMessage;
 
 /**
  * 从动词池随机选取一个
@@ -158,6 +164,9 @@ export function App({
   const [tokenUsage, setTokenUsage] = useState(INITIAL_TOKEN_USAGE);
   // ch05 新增：当前 ReAct 循环迭代轮次（turn_complete 事件驱动 +1）
   const [iteration, setIteration] = useState(0);
+  // ch06 新增：斜杠命令菜单状态
+  const [commandSuggestions, setCommandSuggestions] = useState<CommandSuggestion[]>([]);
+  const [selectedSuggestion, setSelectedSuggestion] = useState(-1);
 
   // 会话历史（喂给 Agent / 模型），用 ref 持有避免重渲染
   const sessionRef = useRef<ConversationSession>(new ConversationSession(DEFAULT_SYSTEM_PROMPT));
@@ -458,6 +467,104 @@ export function App({
     [provider, loading, displayMessages.length, registry, clearTimer],
   );
 
+  // ─── ch06：斜杠命令菜单更新 ───
+
+  /**
+   * 输入变化时更新命令建议列表
+   *
+   * 非命令输入或已含参数时清空菜单；否则按 6 级匹配生成建议，默认选中第一项。
+   * @param value - 当前输入框内容
+   */
+  const updateSuggestions = useCallback((value: string): void => {
+    const suggestions = generateCommandSuggestions(value);
+    setCommandSuggestions(suggestions);
+    setSelectedSuggestion(suggestions.length > 0 ? 0 : -1);
+  }, []);
+
+  /**
+   * 清空命令建议菜单与选中态
+   */
+  const clearSuggestions = useCallback((): void => {
+    setCommandSuggestions([]);
+    setSelectedSuggestion(-1);
+  }, []);
+
+  // ─── ch06：命令执行上下文（供本地命令 handler 使用） ───
+
+  const commandContext: CommandContext = useMemo(
+    () => ({
+      clearDisplayMessages: () => {
+        setDisplayMessages([]);
+      },
+      // /clear 用：重建 session（保留系统提示词），重置 token 与轮次
+      resetSession: () => {
+        sessionRef.current = new ConversationSession(DEFAULT_SYSTEM_PROMPT);
+        setTokenUsage(INITIAL_TOKEN_USAGE);
+        setIteration(0);
+      },
+      tokenUsage,
+      providerName,
+      modelName,
+      iteration,
+      commands: getCommands(),
+    }),
+    // sendMessage 不进依赖（本地命令内置 handler 不使用它，避免闭包重建）
+    [tokenUsage, providerName, modelName, iteration],
+  );
+
+  /**
+   * 执行一条斜杠命令
+   *
+   * 按 type 分发：local 调 handler（返回字符串则作为助手消息追加）；
+   * prompt 把预设文本当用户消息发给模型。执行后清空输入与菜单。
+   * @param command - 命令对象
+   * @param args - 命令参数（本章命令一律无参，保留以备扩展）
+   */
+  const executeCommand = useCallback(
+    (command: SlashCommand, _args: string): void => {
+      setInput('');
+      clearSuggestions();
+
+      if (command.type === 'local') {
+        try {
+          const result = command.handler(commandContext);
+          // handler 返回字符串 → 作为助手消息追加到展示区
+          if (typeof result === 'string') {
+            setDisplayMessages((prev) => [
+              ...prev,
+              { kind: 'assistant', content: result },
+            ]);
+          }
+        } catch (err) {
+          // 本地命令出错：结构化错误消息，不崩溃
+          const errMsg = err instanceof Error ? err.message : String(err);
+          setDisplayMessages((prev) => [
+            ...prev,
+            { kind: 'assistant', content: `命令执行出错: ${errMsg}` },
+          ]);
+        }
+        return;
+      }
+
+      // prompt 类型：把预设文本作为用户消息发给模型
+      void sendMessage(command.prompt);
+    },
+    [commandContext, clearSuggestions, sendMessage],
+  );
+
+  /**
+   * 应用命令补全（Tab 键）：补全输入为 /<命令名> （带尾随空格），不执行
+   * @param suggestion - 选中的建议项
+   */
+  const applyCompletion = useCallback(
+    (suggestion: CommandSuggestion): void => {
+      const newInput = `/${suggestion.command.name} `;
+      setInput(newInput);
+      clearSuggestions();
+    },
+    [clearSuggestions],
+  );
+
   useInput((inputKey, key) => {
     // ch05：Ctrl+C 区分流式态/空闲态——流式态中断本轮循环、不退出；空闲态退出程序
     if (key.ctrl && inputKey === 'c') {
@@ -481,20 +588,89 @@ export function App({
       return;
     }
 
-    if (key.return) {
-      if (input.trim() && !loading) {
-        void sendMessage(input);
+    // ─── ch06：斜杠命令菜单激活时的按键拦截 ───
+    // 菜单存在（commandSuggestions 非空）时，以下按键服务于菜单导航/补全/关闭
+
+    // Tab：用当前选中项（无选中则第一项）补全输入，不执行
+    if (key.tab && commandSuggestions.length > 0) {
+      const idx = selectedSuggestion === -1 ? 0 : selectedSuggestion;
+      const suggestion = commandSuggestions[idx];
+      if (suggestion) {
+        applyCompletion(suggestion);
       }
       return;
     }
 
-    if (key.backspace || key.delete) {
-      setInput((previous) => previous.slice(0, -1));
+    // ↑：选中项上移，到顶循环到底
+    if (key.upArrow && commandSuggestions.length > 0) {
+      setSelectedSuggestion((prev) =>
+        prev <= 0 ? commandSuggestions.length - 1 : prev - 1,
+      );
       return;
     }
 
+    // ↓：选中项下移，到底循环到顶
+    if (key.downArrow && commandSuggestions.length > 0) {
+      setSelectedSuggestion((prev) =>
+        prev >= commandSuggestions.length - 1 ? 0 : prev + 1,
+      );
+      return;
+    }
+
+    // Esc（非 loading 态）：关闭菜单，回到普通输入
+    if (key.escape && !loading && commandSuggestions.length > 0) {
+      clearSuggestions();
+      return;
+    }
+
+    // ─── Enter：命令执行优先，回退到普通发送 ───
+    if (key.return) {
+      if (!input.trim() || loading) {
+        return;
+      }
+
+      // 菜单存在且有选中项 → 执行选中命令
+      if (commandSuggestions.length > 0 && selectedSuggestion >= 0) {
+        const suggestion = commandSuggestions[selectedSuggestion];
+        if (suggestion) {
+          executeCommand(suggestion.command, '');
+          return;
+        }
+      }
+
+      // 无菜单但输入以 / 开头 → 解析命令；命中则执行，未命中当普通文本发送
+      if (input.startsWith('/')) {
+        const parsed = parseSlashCommand(input);
+        if (parsed) {
+          executeCommand(parsed.command, parsed.args);
+        } else {
+          void sendMessage(input);
+        }
+        return;
+      }
+
+      // 普通文本
+      void sendMessage(input);
+      return;
+    }
+
+    // ─── Backspace：删除末位字符并刷新建议 ───
+    if (key.backspace || key.delete) {
+      setInput((previous) => {
+        const newVal = previous.slice(0, -1);
+        updateSuggestions(newVal);
+        return newVal;
+      });
+      return;
+    }
+
+    // ─── 普通可见字符：追加并刷新建议 ───
     if (inputKey && !key.ctrl && !key.meta && !key.return) {
-      setInput((previous) => previous + inputKey);
+      setInput((previous) => {
+        const newVal = previous + inputKey;
+        updateSuggestions(newVal);
+        return newVal;
+      });
     }
   });
 
@@ -596,10 +772,12 @@ export function App({
         </ScrollBox>
       </Box>
 
-      {/* 底部输入框 */}
+      {/* 底部输入框（含斜杠命令菜单：有建议时菜单渲染在输入框下方，对齐 Claude Code） */}
       <InputBar
         value={input}
         disabled={loading}
+        suggestions={commandSuggestions}
+        selectedSuggestion={selectedSuggestion}
         shortcutHint={
           loading
             ? 'esc to interrupt'
