@@ -202,6 +202,24 @@ function parseProviders(
 }
 
 /**
+ * 从配置对象中解析顶层 DEBUG 字段为布尔开关
+ *
+ * 解析规则（宽松，向后兼容）：
+ * - 数字 1 或字符串 '1' → true
+ * - 其余值（含 0、'0'、undefined、null、对象、数组等）→ false
+ * - 非法类型不抛错（DEBUG 是开发辅助字段，宽松解析优于严格校验）
+ * @param record - 顶层配置对象
+ * @returns DEBUG 开启返回 true，否则 false
+ */
+function parseDebugFlag(record: Record<string, unknown>): boolean {
+  const value = record.DEBUG;
+  if (value === 1 || value === '1') {
+    return true;
+  }
+  return false;
+}
+
+/**
  * 从配置对象中解析第 1 章遗留的单 Provider 字段
  * @param record - 顶层配置对象
  * @param filePath - 配置文件路径
@@ -268,14 +286,17 @@ export function loadConfig(filePath: string): AppConfig {
 
   const record = parsed as Record<string, unknown>;
   const providers = parseProviders(record, filePath);
+  const debug = parseDebugFlag(record);
 
   if (providers !== undefined) {
-    return { providers };
+    return debug ? { providers, debug } : { providers };
   }
 
   const legacyProvider = parseLegacyProvider(record, filePath);
   if (legacyProvider !== undefined) {
-    return { providers: [legacyProvider] };
+    return debug
+      ? { providers: [legacyProvider], debug }
+      : { providers: [legacyProvider] };
   }
 
   throw new ConfigError('缺少 Provider 配置（请配置 providers 数组或顶层字段）', filePath);

@@ -54,12 +54,18 @@ export interface ChatStreamChunk {
   usage?: TokenUsage;
   /** 工具调用，tool_call 类型时使用（一条工具调用拼接完成时发出一次） */
   toolCall?: ToolCall;
+  /** 原始流式 chunk 引用（DEBUG 日志专用，业务逻辑不读） */
+  raw?: unknown;
 }
 
 /** Provider 统一接口，屏蔽不同后端的协议差异 */
 export interface Provider {
   /** 当前 Provider 对应的协议标识 */
   readonly protocol: string;
+  /** 请求基础链接（DEBUG 日志记录用，不含 apiKey） */
+  readonly baseUrl: string;
+  /** 当前模型名（DEBUG 日志记录用） */
+  readonly model: string;
 
   /**
    * 发起流式对话请求

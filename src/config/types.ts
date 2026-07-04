@@ -39,6 +39,8 @@ export interface ProviderItemConfig {
 export interface AppConfig {
   /** 新版多 Provider 列表 */
   providers?: ProviderItemConfig[];
+  /** DEBUG 日志开关：顶层 DEBUG 字段为 1 时 true，缺失或其它值时 false */
+  debug?: boolean;
 
   // 以下为第 1 章遗留字段，用于向后兼容
   /** 后端协议 */

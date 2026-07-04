@@ -14,6 +14,7 @@ import { Box, ScrollBox, TerminalSizeContext, Text, useApp, useInput } from '@sm
 
 import { Agent } from '../agent/agent.js';
 import { ConversationSession } from '../conversation/session.js';
+import { DebugLogger } from '../debug/logger.js';
 import type { ProviderItemConfig } from '../config/types.js';
 import { createProvider } from '../provider/factory.js';
 import type { TokenUsage } from '../provider/types.js';
@@ -54,6 +55,8 @@ export interface AppProps {
   allProviders: readonly ProviderItemConfig[];
   /** 应用版本号（运行时从 package.json 读取） */
   version: string;
+  /** DEBUG 日志开关（来自 config.yaml 顶层 DEBUG 字段） */
+  debug: boolean;
 }
 
 /** 思考显示时长常量（research.md §5） */
@@ -149,6 +152,7 @@ export function App({
   initialProvider,
   allProviders,
   version,
+  debug,
 }: AppProps): React.JSX.Element {
   const { exit } = useApp();
   const terminalSize = useContext(TerminalSizeContext);
@@ -190,6 +194,17 @@ export function App({
   const sessionRef = useRef<ConversationSession>(new ConversationSession(DEFAULT_SYSTEM_PROMPT));
   // 工具注册中心（一次性创建）
   const registry = useMemo(() => createToolRegistry(), []);
+
+  // ch08：DEBUG 日志记录器（debug=false 时为 null，所有调用处 ?. 可选链零开销）
+  // debug=true 时首次渲染即 startSession，创建 .smcode/log/YYYY-MM-DD-HHMMSS.md
+  const logger = useMemo<DebugLogger | null>(() => {
+    if (!debug) {
+      return null;
+    }
+    const instance = new DebugLogger('.smcode/log');
+    instance.startSession();
+    return instance;
+  }, [debug]);
 
   // 详情展开模式（对标 Claude Code 的 transcript/verbose 模式）：
   // false=折叠（默认），工具结果与思考正文都不展开，只显示标题行；
@@ -237,10 +252,16 @@ export function App({
 
   /**
    * 发送用户消息并通过 Agent 流式接收回复（含工具调用）
+   *
+   * logTitle 控制是否在 DEBUG 日志中写「用户输入的消息」标题：
+   * - 'user'（默认）：普通文本消息走此路径，记录标题
+   * - 'none'：prompt 类斜杠命令复用此函数，标题已在 executeCommand 写过，
+   *   此处跳过避免双标题
    * @param text - 用户输入文本
+   * @param logTitle - 日志标题策略
    */
   const sendMessage = useCallback(
-    async (text: string): Promise<void> => {
+    async (text: string, logTitle: 'user' | 'none' = 'user'): Promise<void> => {
       const trimmed = text.trim();
       if (!trimmed || loading) {
         return;
@@ -259,6 +280,10 @@ export function App({
 
       // 用户消息进 session 与展示
       sessionRef.current.addUserMessage(trimmed);
+      // ch08：DEBUG 日志记录用户消息标题（prompt 命令走 'none' 跳过，避免双标题）
+      if (logTitle === 'user') {
+        logger?.logUserMessage(trimmed);
+      }
       setDisplayMessages((prev) => [...prev, { kind: 'user', content: trimmed }]);
       setInput('');
       setLoading(true);
@@ -305,6 +330,7 @@ export function App({
           session: sessionRef.current,
           workDir: process.cwd(),
           abortSignal: abortRef.current?.signal,
+          logger: logger ?? undefined,
         });
 
         for await (const ev of agent.run()) {
@@ -482,7 +508,7 @@ export function App({
         setLoading(false);
       }
     },
-    [provider, loading, displayMessages.length, registry, clearTimer],
+    [provider, loading, displayMessages.length, registry, clearTimer, logger],
   );
 
   // ─── ch06：斜杠命令菜单更新 ───
@@ -542,8 +568,13 @@ export function App({
    */
   const executeCommand = useCallback(
     (command: SlashCommand, _args: string): void => {
+      // ch08：DEBUG 日志记录斜杠命令事件（命令名作为原始输入标识）
+      const rawInput = `/${command.name}`;
+
       // menu 类型：构造菜单条目并打开 OverlayMenu（保留 /xxx 输入文本）
       if (command.type === 'menu') {
+        // ch08：记录 menu 命令事件（选中/取消在菜单回调里补记）
+        logger?.logCommand(command.name, rawInput, 'menu');
         const items: MenuItem[] = command.menu === 'providers'
           ? allProviders.map((p) => ({
             key: p.name,
@@ -567,6 +598,8 @@ export function App({
       clearSuggestions();
 
       if (command.type === 'local') {
+        // ch08：记录 local 命令事件（无 API 请求）
+        logger?.logCommand(command.name, rawInput, 'local');
         try {
           const result = command.handler(commandContext);
           // handler 返回字符串 → 作为助手消息追加到展示区
@@ -587,10 +620,13 @@ export function App({
         return;
       }
 
+      // ch08：记录 prompt 命令事件，标题下含其触发的 API 请求
+      logger?.logCommand(command.name, rawInput, 'prompt');
       // prompt 类型：把预设文本作为用户消息发给模型
-      void sendMessage(command.prompt);
+      // 传 'none' 跳过「用户输入的消息」标题——命令标题已写过，避免双标题
+      void sendMessage(command.prompt, 'none');
     },
-    [commandContext, clearSuggestions, sendMessage, allProviders, providerConfig],
+    [commandContext, clearSuggestions, sendMessage, allProviders, providerConfig, logger],
   );
 
   /**
@@ -636,19 +672,23 @@ export function App({
           { kind: 'assistant', content: message },
         ]);
       }
+      // ch08：DEBUG 日志补记 menu 命令的选中项
+      logger?.logMenuSelect(item.label);
       setMenuState(null);
       setInput('');
     },
-    [menuState, allProviders],
+    [menuState, allProviders, logger],
   );
 
   /**
    * 菜单取消（Esc/Ctrl+C）：关闭菜单，清空输入，不做任何切换
    */
   const handleMenuCancel = useCallback((): void => {
+    // ch08：DEBUG 日志补记 menu 命令的取消
+    logger?.logMenuCancel();
     setMenuState(null);
     setInput('');
-  }, []);
+  }, [logger]);
 
   useInput((inputKey, key) => {
     // ch07：OverlayMenu 打开时，所有按键交给 OverlayMenu 自己的 useInput 处理，

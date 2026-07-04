@@ -10,3 +10,4 @@ claude-code
 .env
 
 .smcode/config.yaml
+.smcode/log

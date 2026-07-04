@@ -11,6 +11,7 @@
 
 import type { ConversationSession } from '../conversation/session.js';
 import type { ToolResultBlock } from '../conversation/types.js';
+import type { DebugLogger } from '../debug/logger.js';
 import type { Provider, ToolCall } from '../provider/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { ToolContext } from '../tools/types.js';
@@ -40,6 +41,8 @@ export interface AgentConfig {
   abortSignal?: AbortSignal;
   /** 迭代上限兜底（0 表示不限，默认 0） */
   maxIterations?: number;
+  /** DEBUG 日志记录器（DEBUG=1 时注入，缺省为 undefined 零开销） */
+  logger?: DebugLogger;
 }
 
 /**
@@ -59,6 +62,7 @@ export class Agent {
   private readonly _workDir: string;
   private readonly _abortSignal: AbortSignal | undefined;
   private readonly _maxIterations: number;
+  private readonly _logger: DebugLogger | undefined;
 
   /**
    * @param config - Agent 配置
@@ -70,6 +74,7 @@ export class Agent {
     this._workDir = config.workDir;
     this._abortSignal = config.abortSignal;
     this._maxIterations = config.maxIterations ?? 0;
+    this._logger = config.logger;
   }
 
   /**
@@ -112,14 +117,43 @@ export class Agent {
       const toolCalls: ToolCall[] = [];
 
       // F4 流式收集本轮响应
+      // 提取 messages 为变量：既喂给 Provider，又用于 DEBUG 日志的增量计算
+      const messagesForModel = this._session.getMessagesForModel();
+
+      // DEBUG 日志：记录本次请求的发送侧（含 messages 增量策略）
+      // logBody 与 OpenAIProvider.stream 内部构造的 createParams 对应
+      if (this._logger !== undefined) {
+        const logBody: Record<string, unknown> = {
+          model: this._provider.model,
+          messages: messagesForModel,
+          stream: true,
+          stream_options: { include_usage: true },
+        };
+        if (toolSchemas.length > 0) {
+          logBody.tools = toolSchemas;
+        }
+        this._logger.beginRequest(
+          iteration,
+          this._provider.baseUrl,
+          this._provider.model,
+          logBody,
+          messagesForModel,
+        );
+      }
+
       try {
         for await (const chunk of this._provider.stream(
           {
-            messages: this._session.getMessagesForModel(),
+            messages: messagesForModel,
             tools: toolSchemas,
           },
           this._abortSignal,
         )) {
+          // DEBUG 日志：透传原始 chunk（按 SSE 帧去重后记录）
+          if (chunk.raw !== undefined) {
+            this._logger?.logChunk(chunk.raw);
+          }
+
           switch (chunk.type) {
             case 'content':
               if (chunk.delta) {
@@ -148,9 +182,13 @@ export class Agent {
               break;
           }
         }
+        // 流正常结束：写 chunk count 收尾
+        this._logger?.endRequest();
       } catch (error) {
         // 取消路径：SDK fetch 抛 AbortError，检测 abortSignal.aborted
         if (this._abortSignal?.aborted) {
+          // DEBUG 日志：标注中断（已到达的 chunk 仍已记录）
+          this._logger?.endRequestInterrupted();
           // F6 取消时仍把已收集文本写入历史，避免悬空的工具调用
           if (fullText !== '') {
             this._session.addAssistantFull(fullText, '', []);
@@ -158,6 +196,8 @@ export class Agent {
           yield { type: 'loop_complete', stopReason: 'interrupted' };
           return;
         }
+        // DEBUG 日志：非取消的流出错也收尾当前请求记录
+        this._logger?.endRequest();
         // F2-5 流出错：转成 error 事件，不崩溃
         const err = error instanceof Error ? error : new Error(String(error));
         yield { type: 'error', error: err };

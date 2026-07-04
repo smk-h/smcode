@@ -24,6 +24,7 @@
 #      SMCODE_MODEL: deepseek-chat                        # 默认模型（缺省取列表首项）
 #    用 /models 命令可在这些模型间切换；用 /providers 命令可切换 Provider
 
+DEBUG: 0
 # 多 Provider 配置示例
 providers:
   - name: deepseek

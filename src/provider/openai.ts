@@ -33,6 +33,10 @@ interface PendingToolCall {
 export class OpenAIProvider implements Provider {
   /** 协议标识 */
   public readonly protocol = 'openai';
+  /** 请求基础链接（DEBUG 日志记录用，不含 apiKey） */
+  public readonly baseUrl: string;
+  /** 当前模型名（DEBUG 日志记录用） */
+  public readonly model: string;
 
   private readonly _client: OpenAI;
   private readonly _config: ProviderItemConfig;
@@ -42,6 +46,8 @@ export class OpenAIProvider implements Provider {
    */
   constructor(config: ProviderItemConfig) {
     this._config = config;
+    this.baseUrl = config.baseUrl;
+    this.model = config.model;
     this._client = new OpenAI({
       baseURL: config.baseUrl,
       apiKey: config.apiKey,
@@ -148,6 +154,7 @@ export class OpenAIProvider implements Provider {
         yield {
           type: 'thinking',
           delta: reasoningContent,
+          raw: chunk,
         };
       }
 
@@ -155,6 +162,7 @@ export class OpenAIProvider implements Provider {
         yield {
           type: 'content',
           delta: delta.content,
+          raw: chunk,
         };
       }
 
@@ -201,7 +209,7 @@ export class OpenAIProvider implements Provider {
             name: pending.name,
             arguments: parsedArgs,
           };
-          yield { type: 'tool_call', toolCall };
+          yield { type: 'tool_call', toolCall, raw: chunk };
         }
         pendingToolCalls.clear();
       }
@@ -214,6 +222,7 @@ export class OpenAIProvider implements Provider {
             completionTokens: chunk.usage.completion_tokens ?? 0,
             totalTokens: chunk.usage.total_tokens ?? 0,
           },
+          raw: chunk,
         };
       }
     }

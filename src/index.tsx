@@ -61,6 +61,7 @@ export async function main(
         initialProvider={initialProvider}
         allProviders={selection.items}
         version={APP_VERSION}
+        debug={config.debug === true}
       />,
     );
     await instance.waitUntilExit();
