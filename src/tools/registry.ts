@@ -9,7 +9,13 @@
  * ======================================================
  */
 
+import { BashTool } from './bash.js';
+import { EditFileTool } from './edit-file.js';
+import { GlobTool } from './glob.js';
+import { GrepTool } from './grep.js';
+import { ReadFileTool } from './read-file.js';
 import type { Tool } from './types.js';
+import { WriteFileTool } from './write-file.js';
 
 /** OpenAI Chat Completions tools 形态的单项定义 */
 export interface OpenAIToolDefinition {
@@ -75,4 +81,22 @@ export class ToolRegistry {
       },
     }));
   }
+}
+
+/**
+ * 创建并返回一个登记了全部内置工具的注册中心
+ *
+ * 集中登记 ReadFile/WriteFile/EditFile/Bash/Glob/Grep 六个工具，
+ * 供 App 层一次性获取可用工具集（外迁自 app.tsx，F3.1）。
+ * @returns 已登记全部内置工具的 ToolRegistry 实例
+ */
+export function createToolRegistry(): ToolRegistry {
+  const registry = new ToolRegistry();
+  registry.register(new ReadFileTool());
+  registry.register(new WriteFileTool());
+  registry.register(new EditFileTool());
+  registry.register(new BashTool());
+  registry.register(new GlobTool());
+  registry.register(new GrepTool());
+  return registry;
 }
