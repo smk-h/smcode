@@ -11,6 +11,9 @@
 
 import type { TokenUsage } from '../provider/types.js';
 
+/** 本地命令 handler 的函数签名（从 LocalCommand 抽出，供 load 返回值复用） */
+export type LocalCommandHandler = (ctx: CommandContext) => void | string;
+
 /** 两类命令共享的基类字段（对齐 Claude Code CommandBase） */
 export interface CommandBase {
   /** 命令唯一标识（不含 /），如 "clear" */
@@ -28,11 +31,12 @@ export interface LocalCommand extends CommandBase {
   /** 命令类型判别字段 */
   type: 'local';
   /**
-   * 执行体，接收命令上下文
-   * @param ctx - app 注入的最小能力集
-   * @returns 若返回字符串，则作为助手消息追加到展示区；返回 void 表示 handler 已自行改状态
+   * 懒加载入口：动态 import 实现模块，返回 handler
+   *
+   * 元数据加载时不触发；仅在实际执行命令时调用（F2）。
+   * @returns 含 handler 的模块对象
    */
-  handler: (ctx: CommandContext) => void | string;
+  load: () => Promise<{ handler: LocalCommandHandler }>;
 }
 
 /** 提示注入命令：把 prompt 当用户消息发给模型 */

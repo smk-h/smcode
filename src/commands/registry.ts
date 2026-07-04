@@ -9,7 +9,7 @@
  * ======================================================
  */
 
-import { BUILTIN_COMMANDS } from './builtin.js';
+import { BUILTIN_COMMANDS } from './index.js';
 import type { CommandSuggestion, SlashCommand } from './types.js';
 
 /**

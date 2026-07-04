@@ -194,17 +194,22 @@ export function useCommandMenu(params: UseCommandMenuParams): CommandMenuApi {
 
       if (command.type === 'local') {
         logger?.logCommand(command.name, rawInput, 'local');
-        try {
-          const result = command.handler(commandContext);
-          // handler 返回字符串 → 作为助手消息追加到展示区
-          if (typeof result === 'string') {
-            onLocalResult(result);
-          }
-        } catch (err) {
-          // 本地命令出错：结构化错误消息，不崩溃
-          const errMsg = err instanceof Error ? err.message : String(err);
-          onLocalResult(`命令执行出错: ${errMsg}`);
-        }
+        // F2：同步标记 handled（命令已命中），异步加载执行 handler（路径 B）
+        // executeFromInput 保持同步签名，handler 结果通过 onLocalResult 回调注入
+        void command.load()
+          .then((mod) => {
+            try {
+              const result = mod.handler(commandContext);
+              // handler 返回字符串 → 作为助手消息追加到展示区
+              if (typeof result === 'string') {
+                onLocalResult(result);
+              }
+            } catch (err) {
+              // 本地命令出错：结构化错误消息，不崩溃
+              const errMsg = err instanceof Error ? err.message : String(err);
+              onLocalResult(`命令执行出错: ${errMsg}`);
+            }
+          });
         return { handled: true };
       }
 
