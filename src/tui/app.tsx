@@ -14,7 +14,9 @@ import { Box, ScrollBox, TerminalSizeContext, Text, useApp, useInput } from '@sm
 
 import { Agent } from '../agent/agent.js';
 import { ConversationSession } from '../conversation/session.js';
-import type { Provider, TokenUsage } from '../provider/types.js';
+import type { ProviderItemConfig } from '../config/types.js';
+import { createProvider } from '../provider/factory.js';
+import type { TokenUsage } from '../provider/types.js';
 import { BashTool } from '../tools/bash.js';
 import { EditFileTool } from '../tools/edit-file.js';
 import { GlobTool } from '../tools/glob.js';
@@ -25,6 +27,7 @@ import { WriteFileTool } from '../tools/write-file.js';
 
 import { AssistantMessage } from './components/AssistantMessage.js';
 import { InputBar } from './components/InputBar.js';
+import { OverlayMenu, type MenuItem } from './components/OverlayMenu.js';
 import { StatusIndicator, type ThinkingStatus } from './components/StatusIndicator.js';
 import { UserMessage } from './components/UserMessage.js';
 import { WelcomeScreen } from './components/WelcomeScreen.js';
@@ -45,12 +48,10 @@ import {
 
 /** App 组件属性 */
 export interface AppProps {
-  /** 对话 Provider 实例 */
-  provider: Provider;
-  /** 当前模型名称 */
-  modelName: string;
-  /** 当前 Provider 名称 */
-  providerName: string;
+  /** 启动时的默认 Provider 配置（首个 Provider） */
+  initialProvider: ProviderItemConfig;
+  /** 全部 Provider 列表（供 /providers 菜单展示） */
+  allProviders: readonly ProviderItemConfig[];
   /** 应用版本号（运行时从 package.json 读取） */
   version: string;
 }
@@ -145,14 +146,31 @@ function createToolRegistry(): ToolRegistry {
  * @returns React 元素
  */
 export function App({
-  provider,
-  modelName,
-  providerName,
+  initialProvider,
+  allProviders,
   version,
 }: AppProps): React.JSX.Element {
   const { exit } = useApp();
   const terminalSize = useContext(TerminalSizeContext);
   const columns = terminalSize.columns;
+
+  // ch07：provider/model 提升为可变 state，支持运行时切换
+  const [providerConfig, setProviderConfig] = useState<ProviderItemConfig>(initialProvider);
+  const [modelValue, setModelValue] = useState<string>(initialProvider.model);
+  // ch07：OverlayMenu 菜单状态（null 表示无菜单打开）
+  const [menuState, setMenuState] = useState<{
+    type: 'providers' | 'models';
+    items: MenuItem[];
+  } | null>(null);
+
+  // Provider 实例随 providerConfig/modelValue 变化自动重建（切换即重建）
+  const provider = useMemo(
+    () => createProvider({ ...providerConfig, model: modelValue }),
+    [providerConfig, modelValue],
+  );
+  // 派生显示名（供 WelcomeScreen / commandContext / status 使用）
+  const providerName = providerConfig.name;
+  const modelName = modelValue;
 
   // 展示消息列表（含工具行，与 session 历史分离）
   const [displayMessages, setDisplayMessages] = useState<DisplayMessage[]>([]);
@@ -515,13 +533,36 @@ export function App({
   /**
    * 执行一条斜杠命令
    *
-   * 按 type 分发：local 调 handler（返回字符串则作为助手消息追加）；
-   * prompt 把预设文本当用户消息发给模型。执行后清空输入与菜单。
+   * 按 type 分发：
+   * - local：调 handler（返回字符串则作为助手消息追加）
+   * - prompt：把预设文本当用户消息发给模型
+   * - menu：构造菜单条目并打开 OverlayMenu（不立即清空输入，菜单关闭时统一清空）
    * @param command - 命令对象
    * @param args - 命令参数（本章命令一律无参，保留以备扩展）
    */
   const executeCommand = useCallback(
     (command: SlashCommand, _args: string): void => {
+      // menu 类型：构造菜单条目并打开 OverlayMenu（保留 /xxx 输入文本）
+      if (command.type === 'menu') {
+        const items: MenuItem[] = command.menu === 'providers'
+          ? allProviders.map((p) => ({
+            key: p.name,
+            label: p.name,
+            description: `${p.protocol} · ${p.model}`,
+          }))
+          : (providerConfig.models ?? [
+            { value: providerConfig.model, label: providerConfig.model },
+          ]).map((m) => ({
+            key: m.value,
+            label: m.label,
+            description: m.value,
+          }));
+        setMenuState({ type: command.menu, items });
+        // 清掉命令建议菜单（避免与 OverlayMenu 叠加）
+        clearSuggestions();
+        return;
+      }
+
       setInput('');
       clearSuggestions();
 
@@ -549,7 +590,7 @@ export function App({
       // prompt 类型：把预设文本作为用户消息发给模型
       void sendMessage(command.prompt);
     },
-    [commandContext, clearSuggestions, sendMessage],
+    [commandContext, clearSuggestions, sendMessage, allProviders, providerConfig],
   );
 
   /**
@@ -565,7 +606,57 @@ export function App({
     [clearSuggestions],
   );
 
+  // ─── ch07：OverlayMenu 菜单回调 ───
+
+  /**
+   * 菜单确认选中：按菜单类型切换 provider/model，追加系统提示并关闭菜单
+   *
+   * providers 切换：把 providerConfig 换为新 Provider，model 重置为该 Provider 的默认。
+   * models 切换：仅切换 modelValue（Provider 实例由 useMemo 随之重建）。
+   * @param item - 选中的菜单项
+   */
+  const handleMenuSelect = useCallback(
+    (item: MenuItem): void => {
+      let message = '';
+      if (menuState?.type === 'providers') {
+        const target = allProviders.find((p) => p.name === item.key);
+        if (target) {
+          setProviderConfig(target);
+          // 切 Provider 时模型重置为该 Provider 的默认模型
+          setModelValue(target.model);
+          message = `已切换到 Provider: ${item.label}`;
+        }
+      } else if (menuState?.type === 'models') {
+        setModelValue(item.key);
+        message = `已切换到 Model: ${item.label}`;
+      }
+      if (message) {
+        setDisplayMessages((prev) => [
+          ...prev,
+          { kind: 'assistant', content: message },
+        ]);
+      }
+      setMenuState(null);
+      setInput('');
+    },
+    [menuState, allProviders],
+  );
+
+  /**
+   * 菜单取消（Esc/Ctrl+C）：关闭菜单，清空输入，不做任何切换
+   */
+  const handleMenuCancel = useCallback((): void => {
+    setMenuState(null);
+    setInput('');
+  }, []);
+
   useInput((inputKey, key) => {
+    // ch07：OverlayMenu 打开时，所有按键交给 OverlayMenu 自己的 useInput 处理，
+    // 外层不再重复消费（避免 ↑/↓/Enter/Esc 双重触发）
+    if (menuState !== null) {
+      return;
+    }
+
     // ch05：Ctrl+C 区分流式态/空闲态——流式态中断本轮循环、不退出；空闲态退出程序
     if (key.ctrl && inputKey === 'c') {
       if (loading) {
@@ -772,20 +863,34 @@ export function App({
         </ScrollBox>
       </Box>
 
-      {/* 底部输入框（含斜杠命令菜单：有建议时菜单渲染在输入框下方，对齐 Claude Code） */}
-      <InputBar
-        value={input}
-        disabled={loading}
-        suggestions={commandSuggestions}
-        selectedSuggestion={selectedSuggestion}
-        shortcutHint={
-          loading
-            ? 'esc to interrupt'
-            : verbose
-              ? 'ctrl+o to collapse'
-              : 'ctrl+o to expand'
-        }
-      />
+      {/* 底部输入区：输入框 + OverlayMenu 菜单（menuState 非空时叠在输入框下方） */}
+      <Box flexDirection="column" flexShrink={0}>
+        <InputBar
+          value={input}
+          disabled={loading}
+          suggestions={commandSuggestions}
+          selectedSuggestion={selectedSuggestion}
+          shortcutHint={
+            loading
+              ? 'esc to interrupt'
+              : verbose
+                ? 'ctrl+o to collapse'
+                : 'ctrl+o to expand'
+          }
+        />
+        {/* ch07：/providers 或 /models 菜单（回车后弹出，对齐 Claude Code /model 视觉） */}
+        {menuState !== null && (
+          <OverlayMenu
+            title={menuState.type === 'providers' ? '选择 Provider' : '选择 Model'}
+            items={menuState.items}
+            selectedKey={
+              menuState.type === 'providers' ? providerConfig.name : modelValue
+            }
+            onSelect={handleMenuSelect}
+            onCancel={handleMenuCancel}
+          />
+        )}
+      </Box>
     </Box>
   );
 }

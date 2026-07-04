@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 
 import { load } from 'js-yaml';
 
-import type { AppConfig, ProviderItemConfig } from './types.js';
+import type { AppConfig, ModelOption, ProviderItemConfig } from './types.js';
 
 /** 配置加载过程中出现的错误 */
 export class ConfigError extends Error {
@@ -25,6 +25,90 @@ export class ConfigError extends Error {
     super(`${message} (${filePath})`);
     this.name = 'ConfigError';
   }
+}
+
+/** 匹配 SMCODE_DEFAULT_<group>_MODEL 模型标识键的正则（捕获 group 标签） */
+const MODEL_KEY_PATTERN = /^SMCODE_DEFAULT_(.+)_MODEL$/;
+
+/** 默认模型标识键（不含 DEFAULT 前缀，仅用于决定默认模型值） */
+const DEFAULT_MODEL_KEY = 'SMCODE_MODEL';
+
+/**
+ * 解析 Provider 条目中的 model 字段，支持字符串（旧格式）与对象（新格式 model 块）
+ *
+ * 新格式 model 块约定：
+ * - `SMCODE_DEFAULT_<group>_MODEL`：模型实际标识（可有多条，<group> 为任意大写标签）
+ * - `SMCODE_DEFAULT_<group>_MODEL_NAME`：对应显示名（缺省回退到标识值）
+ * - `SMCODE_MODEL`：默认模型标识，决定 ProviderItemConfig.model 的值
+ *
+ * @param modelField - YAML 中 model 字段的原始值
+ * @param prefix - 错误信息前缀（如 "providers[0]"）
+ * @param filePath - 配置文件路径
+ * @returns 解析结果：默认模型名 + 可选模型列表（列表仅在 model 块格式下产出）
+ * @throws {ConfigError} 当 model 字段类型非法或块内无有效模型定义时抛出
+ */
+function parseModelBlock(
+  modelField: unknown,
+  prefix: string,
+  filePath: string,
+): { model: string; models?: ModelOption[] } {
+  // 旧格式：单字符串
+  if (typeof modelField === 'string') {
+    return { model: modelField.trim() };
+  }
+
+  // 非对象（null/数组/数字等）一律拒绝
+  if (modelField === null || typeof modelField !== 'object') {
+    throw new ConfigError(`${prefix} model 应为字符串或对象`, filePath);
+  }
+
+  const block = modelField as Record<string, unknown>;
+
+  const models: ModelOption[] = [];
+  let defaultModel = '';
+
+  // 遍历块内键，按配对规则产出 ModelOption
+  for (const [key, rawValue] of Object.entries(block)) {
+    if (key === DEFAULT_MODEL_KEY) {
+      if (typeof rawValue === 'string' && rawValue.trim() !== '') {
+        defaultModel = rawValue.trim();
+      }
+      continue;
+    }
+
+    // 仅匹配 SMCODE_DEFAULT_<group>_MODEL（不含 _NAME 后缀）
+    const match = key.match(MODEL_KEY_PATTERN);
+    if (match === null) {
+      continue;
+    }
+    // 排除形如 SMCODE_DEFAULT_X_MODEL_NAME（会被正则的 .* 贪婪匹配到 _NAME 前缀）
+    if (key.endsWith('_NAME')) {
+      continue;
+    }
+
+    if (typeof rawValue !== 'string' || rawValue.trim() === '') {
+      continue;
+    }
+    const value = rawValue.trim();
+
+    // 显示名从配对的 *_NAME 键取，缺省回退到 value
+    const nameKey = `${key}_NAME`;
+    const rawName = block[nameKey];
+    const label = typeof rawName === 'string' && rawName.trim() !== ''
+      ? rawName.trim()
+      : value;
+
+    models.push({ value, label });
+  }
+
+  if (models.length === 0) {
+    throw new ConfigError(`${prefix} model 块缺少模型定义`, filePath);
+  }
+
+  // 默认模型：优先 SMCODE_MODEL；缺省取列表首项
+  const resolvedDefault = defaultModel !== '' ? defaultModel : models[0]!.value;
+
+  return { model: resolvedDefault, models };
 }
 
 /**
@@ -60,7 +144,8 @@ function validateProviderItem(
   if (typeof protocol !== 'string' || protocol.trim() === '') {
     throw new ConfigError(`${prefix} 缺少必填字段 protocol`, filePath);
   }
-  if (typeof model !== 'string' || model.trim() === '') {
+  // model 字段必填（字符串或对象均接受，由 parseModelBlock 进一步解析）
+  if (model === undefined || model === null) {
     throw new ConfigError(`${prefix} 缺少必填字段 model`, filePath);
   }
   if (typeof baseUrl !== 'string' || baseUrl.trim() === '') {
@@ -74,13 +159,17 @@ function validateProviderItem(
     throw new ConfigError(`${prefix} 不支持的 protocol: ${protocol}`, filePath);
   }
 
+  // 解析 model 字段（字符串旧格式 / 对象新格式 model 块）
+  const { model: resolvedModel, models } = parseModelBlock(model, prefix, filePath);
+
   return {
     name: name.trim(),
     protocol,
-    model: model.trim(),
+    model: resolvedModel,
     baseUrl: baseUrl.trim(),
     apiKey: apiKey.trim(),
     thinking: thinking === true,
+    ...(models !== undefined ? { models } : {}),
   };
 }
 

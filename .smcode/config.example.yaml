@@ -4,59 +4,65 @@
 # 配置说明：
 # - name:     Provider 显示名称，用于选择界面
 # - protocol: 后端协议，目前仅支持 openai（OpenAI 兼容格式）
-# - model:    模型名称，需与服务商提供的模型名完全一致
+# - model:    模型声明，支持两种写法（见下方示例）
 # - base_url: API 基础地址，OpenAI 兼容接口通常以 /v1 结尾
 # - api_key:  API 认证密钥，不能为空；本地 Ollama 可填任意占位字符串
 # - thinking: 是否展示/请求思考过程，取决于模型是否支持 reasoning_content
+#
+# model 字段两种写法：
+#
+# 1. 旧格式（单模型）：直接写字符串
+#    model: deepseek-chat
+#    /models 命令仍可弹出，但列表仅一项
+#
+# 2. 新格式（多模型切换）：写成 model 块，键名遵循 SMCODE_DEFAULT_*_MODEL 约定
+#    model:
+#      SMCODE_DEFAULT_HAIKU_MODEL: deepseek-chat          # 模型实际标识（可有多条）
+#      SMCODE_DEFAULT_HAIKU_MODEL_NAME: 快速版             # 对应显示名（可选，缺省回退到标识）
+#      SMCODE_DEFAULT_OPUS_MODEL: deepseek-reasoner
+#      SMCODE_DEFAULT_OPUS_MODEL_NAME: 推理版
+#      SMCODE_MODEL: deepseek-chat                        # 默认模型（缺省取列表首项）
+#    用 /models 命令可在这些模型间切换；用 /providers 命令可切换 Provider
 
 # 多 Provider 配置示例
 providers:
-  # 1. DeepSeek 官方 API
-  # 官网：https://platform.deepseek.com
   - name: deepseek
     protocol: openai
-    base_url: https://api.deepseek.com/v1
-    api_key: sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-    model: deepseek-chat
-    thinking: false
+    base_url: https://api.deepseek.com
+    api_key: sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+    thinking: true
+    model:
+      SMCODE_DEFAULT_HAIKU_MODEL: deepseek-v4-flash
+      SMCODE_DEFAULT_HAIKU_MODEL_NAME: deepseek-v4-flash
+      SMCODE_DEFAULT_OPUS_MODEL: deepseek-v4-pro
+      SMCODE_DEFAULT_OPUS_MODEL_NAME: deepseek-v4-pro
+      SMCODE_MODEL: deepseek-v4-flash
 
-  # 2. Moonshot / Kimi 官方 API
-  # 官网：https://platform.moonshot.cn
-  - name: moonshot
-    protocol: openai
-    base_url: https://api.moonshot.cn/v1
-    api_key: sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-    model: moonshot-v1-8k
-    thinking: false
-
-  # 3. OpenCode（Moonshot AI 兼容通道）
-  # 适用于 opencode.ai 提供的 OpenAI 兼容端点
   - name: opencode
     protocol: openai
     base_url: https://opencode.ai/zen/go/v1
-    api_key: sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-    model: kimi-k2.7-code
+    api_key: sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
     thinking: true
+    model:
+      SMCODE_DEFAULT_HAIKU_MODEL: kimi-k2.7-code
+      SMCODE_DEFAULT_HAIKU_MODEL_NAME: Kimi 代码版
+      SMCODE_DEFAULT_OPUS_MODEL: kimi-k2.7
+      SMCODE_DEFAULT_OPUS_MODEL_NAME: Kimi 通用版
+      SMCODE_MODEL: kimi-k2.7-code
 
-  # 4. Ollama 本地部署
-  # 需先在本地运行 ollama serve，默认端口 11434
-  # api_key 可填任意非空字符串，Ollama 本地默认不校验
-  - name: ollama-local
-    protocol: openai
-    base_url: http://localhost:11434/v1
-    api_key: ollama
-    model: llama3.2
-    thinking: false
-
-  # 5. Ollama Cloud 直接 API
-  # 需先在 https://ollama.com/settings/api-keys 创建 API key
-  # 官方文档：https://docs.ollama.com/cloud
-  - name: ollama-cloud
+  - name: ollama
     protocol: openai
     base_url: https://ollama.com/v1
-    api_key: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-    model: gpt-oss:120b
-    thinking: false
+    api_key: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+    thinking: true
+    model:
+      SMCODE_DEFAULT_HAIKU_MODEL: gpt-oss:120b
+      SMCODE_DEFAULT_HAIKU_MODEL_NAME: gpt-oss:120b
+      SMCODE_DEFAULT_OPUS_MODEL: minimax-m3:cloud
+      SMCODE_DEFAULT_OPUS_MODEL_NAME: minimax-m3:cloud
+      SMCODE_MODEL: gpt-oss:120b
+
+
 
 # 第 1 章遗留的单 Provider 格式（仍兼容）：
 # protocol: openai

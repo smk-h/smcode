@@ -23,3 +23,12 @@ export const THINKING_PREFIX = '∴';
 
 /** 三个前缀图标共用的固定边沟宽度（字符占 1 格 + 留白 1 格） */
 export const ICON_GUTTER_WIDTH = 2;
+
+/** 菜单选中对勾（CHECKMARK，U+2713），success 色 */
+export const CHECKMARK = '✓';
+
+/** 滚动向上提示（UPWARDS_ARROW，U+2191），dim 色 */
+export const ARROW_UP = '↑';
+
+/** 滚动向下提示（DOWNWARDS_ARROW，U+2193），dim 色 */
+export const ARROW_DOWN = '↓';

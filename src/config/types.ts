@@ -9,13 +9,21 @@
  * ======================================================
  */
 
+/** 一个 Provider 下可切换的模型条目 */
+export interface ModelOption {
+  /** 模型实际标识（发给 API 的值），如 "glm-5.2[1M]" */
+  value: string;
+  /** 显示名（*_NAME 字段值；缺省回退到 value） */
+  label: string;
+}
+
 /** 一个具体可用的 Provider 条目 */
 export interface ProviderItemConfig {
   /** Provider 显示名称，用于选择界面 */
   name: string;
   /** 后端协议标识 */
   protocol: 'openai';
-  /** 模型名称 */
+  /** 模型名称（默认/当前模型；向后兼容，仍为必填） */
   model: string;
   /** API 基础地址 */
   baseUrl: string;
@@ -23,6 +31,8 @@ export interface ProviderItemConfig {
   apiKey: string;
   /** 是否展示/请求思考过程 */
   thinking: boolean;
+  /** 该 Provider 下所有可切换的模型列表（至少 1 项；缺省时运行时兜底单元素列表） */
+  models?: ModelOption[];
 }
 
 /** YAML 配置在内存中的表示，兼容新旧两种格式 */

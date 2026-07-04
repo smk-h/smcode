@@ -14,35 +14,14 @@ import { Box, TerminalSizeContext, Text } from '@smai-kit/smink';
 
 import type { CommandSuggestion } from '../../commands/types.js';
 import { theme } from '../theme.js';
+import {
+  getCommandColWidth,
+  getScrollWindow,
+  truncateToWidth,
+} from '../utils/menu.js';
 
 /** 菜单最多同时显示的条目数（对齐 Claude Code OVERLAY_MAX_ITEMS） */
 const MAX_VISIBLE = 5;
-
-/**
- * 按显示宽度截断字符串（中文字符占 2 列近似处理）
- *
- * 终端列宽计算下，超出部分直接截断（不补省略号，保持与 Claude Code 一致的截断风格）。
- * @param text - 原始文本
- * @param maxWidth - 最大显示宽度（列数）
- * @returns 截断后的文本
- */
-function truncateToWidth(text: string, maxWidth: number): string {
-  if (maxWidth <= 0) {
-    return '';
-  }
-  let width = 0;
-  let result = '';
-  for (const char of text) {
-    // 简易宽度估算：CJK/全角字符约占 2 列，其余占 1 列
-    const charWidth = char.charCodeAt(0) > 0x1100 ? 2 : 1;
-    if (width + charWidth > maxWidth) {
-      break;
-    }
-    width += charWidth;
-    result += char;
-  }
-  return result;
-}
 
 /**
  * 命令建议菜单组件
@@ -84,19 +63,16 @@ export function CommandSuggestionList(props: {
   }
 
   // 左列命令名宽度：终端宽度的 40%，上限 30 列（对齐 Claude Code maxNameWidth 思路）
-  const commandColWidth = Math.min(30, Math.max(12, Math.floor(columns * 0.4)));
+  const commandColWidth = getCommandColWidth(columns);
   // 右列描述宽度：终端宽度 - 命令名列 - 边沟(2) - 间距(2)
   const descWidth = Math.max(0, columns - commandColWidth - 4);
 
   // 滚动窗口：选中项居中（对齐 Claude Code startIndex/endIndex 计算）
-  const startIndex = Math.max(
-    0,
-    Math.min(
-      selectedIndex - Math.floor(MAX_VISIBLE / 2),
-      suggestions.length - MAX_VISIBLE,
-    ),
+  const { startIndex, endIndex } = getScrollWindow(
+    selectedIndex,
+    suggestions.length,
+    MAX_VISIBLE,
   );
-  const endIndex = Math.min(startIndex + MAX_VISIBLE, suggestions.length);
   const visibleSuggestions = suggestions.slice(startIndex, endIndex);
 
   return (

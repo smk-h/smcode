@@ -74,4 +74,18 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
     description: '请助手审查当前项目的代码',
     prompt: '请审查当前项目的代码，指出可改进之处',
   },
+
+  // ─── 菜单型命令 ───
+  {
+    type: 'menu',
+    menu: 'providers',
+    name: 'providers',
+    description: '选择供应商',
+  },
+  {
+    type: 'menu',
+    menu: 'models',
+    name: 'models',
+    description: '选择模型',
+  },
 ];

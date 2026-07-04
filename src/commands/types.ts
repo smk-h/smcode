@@ -43,8 +43,16 @@ export interface PromptCommand extends CommandBase {
   prompt: string;
 }
 
-/** 斜杠命令 = 本地命令 | 提示注入命令（判别联合，靠 type 字段窄化） */
-export type SlashCommand = LocalCommand | PromptCommand;
+/** 菜单型命令：回车后打开一个内嵌选择菜单（如 /providers、/models） */
+export interface MenuCommand extends CommandBase {
+  /** 命令类型判别字段 */
+  type: 'menu';
+  /** 菜单种类，决定 App 层弹哪种菜单 */
+  menu: 'providers' | 'models';
+}
+
+/** 斜杠命令 = 本地命令 | 提示注入命令 | 菜单型命令（判别联合，靠 type 字段窄化） */
+export type SlashCommand = LocalCommand | PromptCommand | MenuCommand;
 
 /** 一条命中建议，携带命令对象与命中别名（用于展示 "(别名)"） */
 export interface CommandSuggestion {

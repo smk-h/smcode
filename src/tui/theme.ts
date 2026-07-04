@@ -35,6 +35,8 @@ export const theme = {
   suggestion: 'rgb(177,185,249)',
   /** 错误颜色（卡顿变红目标色） */
   error: 'ansi:red',
+  /** 菜单已选项高亮色（对齐 Claude Code darkTheme.success，绿） */
+  success: 'ansi:green',
   /** 输入框边界线灰白色 */
   border: 'ansi256(60)',
   /** 兼容旧引用：用户消息标签颜色（保留，避免破坏既有引用） */
