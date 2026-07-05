@@ -14,6 +14,7 @@ import { render } from '@smai-kit/smink';
 import { loadConfig } from './config/loader.js';
 import { resolveProviderSelection } from './config/resolver.js';
 import { App } from './tui/app.js';
+import { KeybindingProvider } from './tui/keybindings/KeybindingProvider.js';
 
 /** 默认配置文件路径 */
 const DEFAULT_CONFIG_PATH = '.smcode/config.yaml';
@@ -57,12 +58,14 @@ export async function main(
     const initialProvider = selection.items[0]!;
 
     const instance = await render(
-      <App
-        initialProvider={initialProvider}
-        allProviders={selection.items}
-        version={APP_VERSION}
-        debug={config.debug === true}
-      />,
+      <KeybindingProvider>
+        <App
+          initialProvider={initialProvider}
+          allProviders={selection.items}
+          version={APP_VERSION}
+          debug={config.debug === true}
+        />
+      </KeybindingProvider>,
     );
     await instance.waitUntilExit();
     return 0;
