@@ -20,6 +20,7 @@ import { Text } from '@smai-kit/smink';
 
 import type { PermissionMode } from '../../conversation/session.js';
 import { PERMISSION_MODE_CONFIG } from '../constants/modes.js';
+import { MODE_CYCLE_KEY_LABEL } from '../keybindings/defaultBindings.js';
 import { theme } from '../theme.js';
 
 /** ModeIndicator 组件属性 */
@@ -33,8 +34,11 @@ export interface ModeIndicatorProps {
  *
  * 渲染规则（对齐 Claude Code）：
  * - default 模式不显示（返回 null）
- * - acceptEdits 显示 `⏵⏵ accept edits on (shift+tab to cycle)`（autoAccept 色）
- * - plan 显示 `⏸ plan mode on (shift+tab to cycle)`（planMode 色）
+ * - acceptEdits 显示 `⏵⏵ accept edits on ({cycleKey} to cycle)`（autoAccept 色）
+ * - plan 显示 `⏸ plan mode on ({cycleKey} to cycle)`（planMode 色）
+ *
+ * 切换键提示 {cycleKey} 由 VT 模式能力检测决定：支持 VT 用 shift+tab，
+ * 否则回退 alt+m（对齐 Claude Code 的 MODE_CYCLE_KEY 方案）。
  *
  * 返回单个 <Text>，调用方可在其左右用 ` · ` 与其他 footer 项串联。
  *
@@ -53,7 +57,7 @@ export function ModeIndicator({ mode }: ModeIndicatorProps): React.JSX.Element |
   return (
     <Text color={color}>
       {config.symbol} {config.title} on{' '}
-      <Text color={theme.dim}>(shift+tab to cycle)</Text>
+      <Text color={theme.dim}>({MODE_CYCLE_KEY_LABEL} to cycle)</Text>
     </Text>
   );
 }
