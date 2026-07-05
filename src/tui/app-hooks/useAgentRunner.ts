@@ -1,7 +1,7 @@
 /**
  * =====================================================
  * Copyright © sumu. 2026-present. Tech. Co., Ltd. All rights reserved.
- * File name  : tui/hooks/useAgentRunner.ts
+ * File name  : tui/app-hooks/useAgentRunner.ts
  * Author     : sumu
  * Date       : 2026/07/04
  * Version    : 0.0.0
@@ -16,13 +16,13 @@
 import { useCallback, useRef, useState } from 'react';
 
 import { Agent } from '../../agent/agent.js';
+import { INITIAL_TOKEN_USAGE } from '../../provider/types.js';
 import type { Provider, TokenUsage } from '../../provider/types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
-import { formatArgs } from '../ToolBlock.js';
-import { INITIAL_TOKEN_USAGE } from '../constants/app.js';
+import { formatArgs } from '../../tools/format.js';
+import type { DebugLogger } from '../../debug/logger.js';
 import type { ChatMessagesApi } from './useChatMessages.js';
 import type { TurnProgressApi } from './useTurnProgress.js';
-import type { DebugLogger } from '../../debug/logger.js';
 
 /** useAgentRunner 入参 */
 export interface UseAgentRunnerParams {

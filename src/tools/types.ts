@@ -69,7 +69,37 @@ export interface ToolContext {
   workDir: string;
 }
 
-/** 工具统一抽象 */
+/**
+ * 工具统一抽象
+ *
+ * name + description + schema() 三者拼成一个完整的 OpenAI function 对象。
+ * 以 BashTool 为例，注册到模型时形如：
+ *
+ * ```json
+ * {
+ *   "name": "Bash",                       // ← Tool.name
+ *   "description": "执行 shell 命令……",    // ← Tool.description（工具级）
+ *   "parameters": {                       // ← Tool.schema() 返回值
+ *     "type": "object",
+ *     "properties": {
+ *       "command": {
+ *         "type": "string",
+ *         "description": "The shell command to execute."   // 参数级 description
+ *       },
+ *       "timeout": {
+ *         "type": "integer",
+ *         "description": "Maximum execution time in seconds."
+ *       }
+ *     },
+ *     "required": ["command"]
+ *   }
+ * }
+ * ```
+ *
+ * 注意区分两层 description：
+ * - 工具级（Tool.description）：描述整个工具用途，决定模型何时调用
+ * - 参数级（schema().properties.x.description）：描述单个参数，决定模型如何填参
+ */
 export interface Tool {
   /** 工具名（PascalCase，如 ReadFile） */
   readonly name: string;

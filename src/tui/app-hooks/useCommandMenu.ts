@@ -1,7 +1,7 @@
 /**
  * =====================================================
  * Copyright © sumu. 2026-present. Tech. Co., Ltd. All rights reserved.
- * File name  : tui/hooks/useCommandMenu.ts
+ * File name  : tui/app-hooks/useCommandMenu.ts
  * Author     : sumu
  * Date       : 2026/07/04
  * Version    : 0.0.0

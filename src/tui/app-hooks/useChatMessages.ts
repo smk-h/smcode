@@ -1,7 +1,7 @@
 /**
  * =====================================================
  * Copyright © sumu. 2026-present. Tech. Co., Ltd. All rights reserved.
- * File name  : tui/hooks/useChatMessages.ts
+ * File name  : tui/app-hooks/useChatMessages.ts
  * Author     : sumu
  * Date       : 2026/07/04
  * Version    : 0.0.0
@@ -15,7 +15,7 @@
 
 import { useCallback, useReducer, useRef } from 'react';
 
-import { ConversationSession } from '../../conversation/session.js';
+import type { ConversationSession } from '../../conversation/session.js';
 import type { ToolBlockInfo } from '../ToolBlock.js';
 import type {
   AssistantDisplayMessage,
@@ -109,8 +109,8 @@ export interface ChatMessagesApi {
   clearMessages(): void;
   /** 收尾：关闭所有流式段并剔除空段（循环结束时调） */
   finalizeTurn(): void;
-  /** 重置会话历史（/clear 用：重建 session） */
-  resetSession(systemPrompt: string): void;
+  /** 替换当前会话实例（/clear 重建 session 后由组合层调用） */
+  replaceSession(session: ConversationSession): void;
 }
 
 /**
@@ -118,10 +118,10 @@ export interface ChatMessagesApi {
  *
  * 内部以 ref 持有可变消息数组 + version 计数器（useReducer bump）触发渲染，
  * 实现流式增量的 O(1) 精准更新（F2）。
- * @param initialSystemPrompt - 会话系统提示词
+ * @param session - 由组合层实例化的会话
  * @returns 会话与展示消息能力集
  */
-export function useChatMessages(initialSystemPrompt: string): ChatMessagesApi {
+export function useChatMessages(session: ConversationSession): ChatMessagesApi {
   // 可变真源：消息数组直接 mutate，配合 bump 触发渲染
   const messagesRef = useRef<DisplayMessage[]>([]);
   // version 计数器（保留引用以备调试，主要靠 bump 触发渲染）
@@ -132,10 +132,8 @@ export function useChatMessages(initialSystemPrompt: string): ChatMessagesApi {
   const currentAssistantIndexRef = useRef<number>(-1);
   // toolCallId → 行索引，加速工具行结果更新（O(1)）
   const toolIndexRef = useRef<Map<string, number>>(new Map());
-  // 会话历史（喂给 Agent / 模型）
-  const sessionRef = useRef<ConversationSession>(
-    new ConversationSession(initialSystemPrompt),
-  );
+  // 会话历史（喂给 Agent / 模型，由组合层实例化传入）
+  const sessionRef = useRef<ConversationSession>(session);
 
   /**
    * 统一收口：version++ 并 bump 触发重渲染
@@ -295,9 +293,9 @@ export function useChatMessages(initialSystemPrompt: string): ChatMessagesApi {
     commit();
   }, [commit]);
 
-  /** 重置会话历史（/clear 用：重建 session，调用方应先 clearMessages） */
-  const resetSession = useCallback((systemPrompt: string): void => {
-    sessionRef.current = new ConversationSession(systemPrompt);
+  /** 替换当前会话实例（组合层在 /clear 时传入新 session） */
+  const replaceSession = useCallback((session: ConversationSession): void => {
+    sessionRef.current = session;
   }, []);
 
   // 组装 Api 对象：getter 实时读取 ref，方法为 useCallback 稳定引用
@@ -318,7 +316,7 @@ export function useChatMessages(initialSystemPrompt: string): ChatMessagesApi {
     appendAssistantText,
     clearMessages,
     finalizeTurn,
-    resetSession,
+    replaceSession,
   };
   return api;
 }

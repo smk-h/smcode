@@ -29,8 +29,6 @@ export const theme = {
   welcomeBorder: 'rgb(215,119,87)',
   /** Clawd 吉祥物中段填充背景色（纯黑） */
   clawdBackground: 'rgb(0,0,0)',
-  /** 处理中状态行文本色 */
-  statusText: 'ansi:blueBright',
   /** 斜杠命令菜单选中行高亮色（对齐 Claude Code darkTheme.suggestion 浅蓝紫） */
   suggestion: 'rgb(177,185,249)',
   /** 错误颜色（卡顿变红目标色） */
@@ -39,8 +37,4 @@ export const theme = {
   success: 'ansi:green',
   /** 输入框边界线灰白色 */
   border: 'ansi256(60)',
-  /** 兼容旧引用：用户消息标签颜色（保留，避免破坏既有引用） */
-  user: 'ansi:green',
-  /** 兼容旧引用：助手消息标签颜色（保留，避免破坏既有引用） */
-  assistant: 'ansi:magenta',
 } as const;

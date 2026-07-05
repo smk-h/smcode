@@ -15,6 +15,8 @@ import React, { useContext, useMemo, useState } from 'react';
 import { Box, ScrollBox, TerminalSizeContext, Text, useApp } from '@smai-kit/smink';
 
 import type { ProviderItemConfig } from '../config/types.js';
+import { ConversationSession } from '../conversation/session.js';
+import { DEFAULT_SYSTEM_PROMPT } from '../conversation/prompts.js';
 import { DebugLogger } from '../debug/logger.js';
 import { createToolRegistry } from '../tools/registry.js';
 
@@ -26,14 +28,13 @@ import { UserMessage } from './components/UserMessage.js';
 import { WelcomeScreen } from './components/WelcomeScreen.js';
 import { ToolBlock } from './ToolBlock.js';
 import { ICON_GUTTER_WIDTH } from './constants/figures.js';
-import { DEFAULT_SYSTEM_PROMPT } from './constants/app.js';
 import { theme } from './theme.js';
-import { useAgentRunner } from './hooks/useAgentRunner.js';
-import { useChatMessages } from './hooks/useChatMessages.js';
-import { listCommands, useCommandMenu } from './hooks/useCommandMenu.js';
-import { useKeyboardInput } from './hooks/useKeyboardInput.js';
-import { useProviderModel } from './hooks/useProviderModel.js';
-import { useTurnProgress } from './hooks/useTurnProgress.js';
+import { useAgentRunner } from './app-hooks/useAgentRunner.js';
+import { useChatMessages } from './app-hooks/useChatMessages.js';
+import { listCommands, useCommandMenu } from './app-hooks/useCommandMenu.js';
+import { useKeyboardInput } from './app-hooks/useKeyboardInput.js';
+import { useProviderModel } from './app-hooks/useProviderModel.js';
+import { useTurnProgress } from './app-hooks/useTurnProgress.js';
 
 /** App 组件属性 */
 export interface AppProps {
@@ -68,8 +69,14 @@ export function App({
   const terminalSize = useContext(TerminalSizeContext);
   const columns = terminalSize.columns;
 
+  // ─── 会话历史（喂给 Agent / 模型，组合层负责实例化） ───
+  const session = useMemo(
+    () => new ConversationSession(DEFAULT_SYSTEM_PROMPT),
+    [],
+  );
+
   // ─── 会话与展示消息（F1.1 + F2 精准更新） ───
-  const chat = useChatMessages(DEFAULT_SYSTEM_PROMPT);
+  const chat = useChatMessages(session);
   // ─── 轮次计时与思考状态机（F1.6） ───
   const turn = useTurnProgress();
 
@@ -114,7 +121,11 @@ export function App({
     () => ({
       clearDisplayMessages: () => chat.clearMessages(),
       // /clear 用：重建 session（保留系统提示词），重置 token 与轮次
-      resetSession: () => chat.resetSession(DEFAULT_SYSTEM_PROMPT),
+      // commandContext.resetSession 是 commands 层对外契约字段名，不可改；
+      // 内部调 chat.replaceSession 传入新建的 session 实例
+      resetSession: () => chat.replaceSession(
+        new ConversationSession(DEFAULT_SYSTEM_PROMPT),
+      ),
       tokenUsage: agentRunner.tokenUsage,
       providerName: providerModel.providerName,
       modelName: providerModel.modelName,

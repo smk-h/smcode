@@ -37,31 +37,8 @@ export interface ToolBlockInfo {
   expanded?: boolean;
 }
 
-/** 参数摘要最大长度 */
-const ARGS_MAX_LENGTH = 80;
-
 /** UI 显示的输出摘要最大长度 */
 const OUTPUT_MAX_LENGTH = 500;
-
-/**
- * 把工具调用参数对象格式化为单行摘要
- *
- * 优先取 command（Bash）/ file_path（ReadFile/WriteFile/EditFile）/
- * pattern（Glob/Grep），截断到 80 字符。
- *
- * @param args - 参数对象
- * @returns 参数摘要字符串
- */
-export function formatArgs(args: Record<string, unknown>): string {
-  const candidates = ['command', 'file_path', 'pattern'];
-  for (const key of candidates) {
-    const value = args[key];
-    if (typeof value === 'string' && value !== '') {
-      return truncate(value, ARGS_MAX_LENGTH);
-    }
-  }
-  return '';
-}
 
 /**
  * 截断字符串到最大长度，超出加省略号

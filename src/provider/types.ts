@@ -44,6 +44,13 @@ export interface TokenUsage {
   totalTokens: number;
 }
 
+/** Token 用量零值（会话起点、/clear 重置时复用） */
+export const INITIAL_TOKEN_USAGE: TokenUsage = {
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0,
+};
+
 /** Provider 流式返回的最小单元 */
 export interface ChatStreamChunk {
   /** 块类型：content 为最终答案文本，thinking 为思考过程，usage 为 token 用量，tool_call 为一次完整的工具调用 */

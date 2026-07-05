@@ -18,7 +18,7 @@ import {
   appendContentDelta,
   appendThinkingDelta,
   updateToolBlock,
-} from '../../src/tui/hooks/useChatMessages.js';
+} from '../../src/tui/app-hooks/useChatMessages.js';
 import type { DisplayMessage } from '../../src/tui/types.js';
 
 /**
