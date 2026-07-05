@@ -19,6 +19,7 @@ import help from './help/index.js';
 import status from './status/index.js';
 import hello from './hello/index.js';
 import review from './review/index.js';
+import plan from './plan/index.js';
 import providers from './providers/index.js';
 import models from './models/index.js';
 
@@ -34,6 +35,7 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
   status,
   hello,
   review,
+  plan,
   providers,
   models,
 ];

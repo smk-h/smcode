@@ -9,6 +9,7 @@
  * ======================================================
  */
 
+import type { PermissionMode } from '../conversation/session.js';
 import type { TokenUsage } from '../provider/types.js';
 
 /** 本地命令 handler 的函数签名（从 LocalCommand 抽出，供 load 返回值复用） */
@@ -87,4 +88,14 @@ export interface CommandContext {
   iteration: number;
   /** 全部命令列表（/help 用） */
   commands: readonly SlashCommand[];
+  /** 当前权限模式（/plan handler 判断是否已在 plan 用） */
+  permissionMode: PermissionMode;
+  /** 进入 plan 模式：缓存 prePlanMode 后切到 plan（/plan 用） */
+  enterPlanMode: () => void;
+  /** 写入 <system-reminder> 包裹的 user 消息（/plan 注入进入提醒用） */
+  addSystemReminder: (content: string) => void;
+  /** 工作目录（/plan 构造 plan 文件路径用） */
+  workDir: string;
+  /** 当前会话的 plan slug（/plan 构造 plan 文件路径用） */
+  planSlug: string;
 }

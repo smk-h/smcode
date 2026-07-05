@@ -34,8 +34,12 @@ export interface KeyboardInputParams {
   readonly agentRunner: AgentRunnerApi;
   /** Provider/Model 能力集 */
   readonly providerModel: ProviderModelApi;
+  /** ch13：plan 审批对话框是否打开（打开时各 handler 让出按键给对话框） */
+  readonly planDialogOpen: boolean;
   /** 切换 verbose 回调（ctrl+o） */
   readonly onToggleVerbose: () => void;
+  /** 权限模式循环切换回调（shift+tab，ch13 新增） */
+  readonly onCycleMode: () => void;
   /** 退出程序回调（空闲态 Ctrl+C） */
   readonly onExit: () => void;
   /** 发送普通文本回调（Enter 普通文本） */
@@ -67,13 +71,16 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
     commandMenu,
     agentRunner,
     providerModel,
+    planDialogOpen,
     onToggleVerbose,
+    onCycleMode,
     onExit,
     onSendText,
   } = params;
 
-  /** OverlayMenu 打开时为 true——此时各 handler 让出按键给菜单自身处理 */
-  const isMenuOpen = (): boolean => providerModel.menuState !== null;
+  /** OverlayMenu 或 plan 审批对话框打开时为 true——此时各 handler 让出按键 */
+  const isMenuOpen = (): boolean =>
+    providerModel.menuState !== null || planDialogOpen;
   /** 命令建议菜单是否激活 */
   const hasSuggestions = (): boolean => commandMenu.suggestions.length > 0;
 
@@ -121,6 +128,15 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
       setInput(result.input);
       commandMenu.clear();
     }
+  });
+
+  // chat:cycleMode — Shift+Tab 权限模式循环切换（ch13 新增）
+  // 菜单打开或流式运行态时让出按键；具体切换逻辑由 app 层 onCycleMode 实现
+  useKeybinding('chat:cycleMode', () => {
+    if (isMenuOpen() || loading) {
+      return;
+    }
+    onCycleMode();
   });
 
   // chat:navigateUp — 原 ↑ 逻辑（选中项上移，到顶循环到底）

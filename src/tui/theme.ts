@@ -37,4 +37,8 @@ export const theme = {
   success: 'ansi:green',
   /** 输入框边界线灰白色 */
   border: 'ansi256(60)',
+  /** plan 模式指示器颜色（青色，对齐 Claude Code darkTheme） */
+  planMode: 'ansi:cyan',
+  /** accept-edits 模式指示器颜色（亮品红） */
+  autoAccept: 'ansi:magentaBright',
 } as const;

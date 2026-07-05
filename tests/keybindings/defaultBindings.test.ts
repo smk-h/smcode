@@ -27,22 +27,29 @@ describe('DEFAULT_BINDINGS', () => {
     expect(global!.bindings['ctrl+c']).toBe('app:interrupt');
   });
 
-  it('Chat 含 7 个绑定', () => {
+  it('Chat 含 8 个绑定', () => {
     const chat = DEFAULT_BINDINGS.find((b) => b.context === 'Chat');
     expect(chat).toBeDefined();
-    expect(Object.keys(chat!.bindings)).toHaveLength(7);
+    expect(Object.keys(chat!.bindings)).toHaveLength(8);
   });
 
-  it('Chat 含 escape/ctrl+o/tab/up/down/enter/backspace', () => {
+  it('Chat 含 escape/ctrl+o/tab/shift+tab/up/down/enter/backspace', () => {
     const chat = DEFAULT_BINDINGS.find((b) => b.context === 'Chat');
     const keys = Object.keys(chat!.bindings);
     expect(keys).toContain('escape');
     expect(keys).toContain('ctrl+o');
     expect(keys).toContain('tab');
+    expect(keys).toContain('shift+tab');
     expect(keys).toContain('up');
     expect(keys).toContain('down');
     expect(keys).toContain('enter');
     expect(keys).toContain('backspace');
+  });
+
+  it('Chat shift+tab → chat:cycleMode（ch13 权限模式循环）', () => {
+    const chat = DEFAULT_BINDINGS.find((b) => b.context === 'Chat');
+    expect(chat).toBeDefined();
+    expect(chat!.bindings['shift+tab']).toBe('chat:cycleMode');
   });
 
   it('所有 action 以 app: 或 chat: 开头', () => {

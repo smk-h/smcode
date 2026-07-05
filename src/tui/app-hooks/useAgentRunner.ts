@@ -38,6 +38,8 @@ export interface UseAgentRunnerParams {
   logger: DebugLogger | null;
   /** 工作目录（工具执行 cwd 基准） */
   workDir: string;
+  /** 模型调用了 ExitPlanMode 的回调（ch13 新增：触发审批对话框渲染） */
+  onPlanExitRequest?: (planContent: string, planPath: string) => void;
 }
 
 /** useAgentRunner 对外暴露的能力集 */
@@ -58,7 +60,7 @@ export interface AgentRunnerApi {
  * @returns Agent 运行能力集
  */
 export function useAgentRunner(params: UseAgentRunnerParams): AgentRunnerApi {
-  const { provider, registry, chat, turn, logger, workDir } = params;
+  const { provider, registry, chat, turn, logger, workDir, onPlanExitRequest } = params;
 
   const [tokenUsage, setTokenUsage] = useState<TokenUsage>(INITIAL_TOKEN_USAGE);
   // 本轮取消控制器——流式态 Esc/Ctrl+C 调 abort()
@@ -162,6 +164,11 @@ export function useAgentRunner(params: UseAgentRunnerParams): AgentRunnerApi {
                   `\n请求失败: ${ev.error.message}`,
                 );
               }
+              break;
+
+            case 'plan_exit_request':
+              // ch13：模型调用了 ExitPlanMode，透传给 app 层渲染审批对话框
+              onPlanExitRequest?.(ev.planContent, ev.planPath);
               break;
 
             case 'turn_complete':

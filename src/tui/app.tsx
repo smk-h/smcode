@@ -11,22 +11,32 @@
  * ======================================================
  */
 
-import React, { useContext, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useMemo, useState } from 'react';
 import { Box, ScrollBox, TerminalSizeContext, Text, useApp } from '@smai-kit/smink';
 
 import type { ProviderItemConfig } from '../config/types.js';
-import { ConversationSession } from '../conversation/session.js';
-import { DEFAULT_SYSTEM_PROMPT } from '../conversation/prompts.js';
+import { ConversationSession, type PermissionMode } from '../conversation/session.js';
 import { DebugLogger } from '../debug/logger.js';
+import { DEFAULT_SYSTEM_PROMPT } from '../prompt/default-prompt.js';
+import {
+  buildAcceptEditsReminder,
+  buildPlanModeEnterReminder,
+  buildPlanModeExitReminder,
+  getPlanFilePath,
+  planFileExists,
+} from '../prompt/plan-mode.js';
 import { createToolRegistry } from '../tools/registry.js';
 
 import { AssistantMessage } from './components/AssistantMessage.js';
 import { InputBar } from './components/InputBar.js';
+import { ModeIndicator } from './components/ModeIndicator.js';
 import { OverlayMenu } from './components/OverlayMenu.js';
+import { PlanApprovalDialog, type PlanApprovalChoice } from './components/PlanApprovalDialog.js';
 import { StatusIndicator } from './components/StatusIndicator.js';
 import { UserMessage } from './components/UserMessage.js';
 import { WelcomeScreen } from './components/WelcomeScreen.js';
 import { ToolBlock } from './ToolBlock.js';
+import { getNextPermissionMode } from './constants/modes.js';
 import { ICON_GUTTER_WIDTH } from './constants/figures.js';
 import { theme } from './theme.js';
 import { useAgentRunner } from './app-hooks/useAgentRunner.js';
@@ -83,6 +93,18 @@ export function App({
   const [input, setInput] = useState('');
   // 详情展开模式（ctrl+o 切换）
   const [verbose, setVerbose] = useState(false);
+  // ch13：ExitPlanMode 审批对话框状态（plan_exit_request 事件触发）
+  const [planApproval, setPlanApproval] = useState<{
+    planContent: string;
+    planPath: string;
+  } | null>(null);
+  // ch13：权限模式切换 tick——session 是 useMemo 实例，setPermissionMode 不
+  // 触发 React 重渲染；用此计数器在模式变更时强制刷新（ModeIndicator 重绘）
+  const [, setModeTick] = useState(0);
+  const bumpMode = useCallback(() => setModeTick((n) => n + 1), []);
+
+  // 工作目录（agent 与 plan 文件路径的 cwd 基准）
+  const workDir = process.cwd();
 
   // ─── 工具注册中心（一次性创建，F3.1 工厂外迁） ───
   const registry = useMemo(() => createToolRegistry(), []);
@@ -113,7 +135,10 @@ export function App({
     chat,
     turn,
     logger,
-    workDir: process.cwd(),
+    workDir,
+    onPlanExitRequest: (planContent, planPath) => {
+      setPlanApproval({ planContent, planPath });
+    },
   });
 
   // ─── 命令执行上下文（供本地命令 handler 使用） ───
@@ -131,9 +156,72 @@ export function App({
       modelName: providerModel.modelName,
       iteration: turn.iteration,
       commands: listCommands(),
+      // ch13：plan mode 相关能力
+      permissionMode: chat.session.permissionMode,
+      enterPlanMode: () => {
+        chat.session.enterPlanMode();
+        bumpMode();
+      },
+      addSystemReminder: (content: string) => chat.session.addSystemReminder(content),
+      workDir,
+      planSlug: chat.session.planSlug,
     }),
     // sendMessage 不进依赖（本地命令内置 handler 不使用它，避免闭包重建）
-    [chat, agentRunner.tokenUsage, providerModel, turn.iteration],
+    [chat, agentRunner.tokenUsage, providerModel, turn.iteration, workDir, bumpMode],
+  );
+
+  /**
+   * ch13 F2：Shift+Tab 权限模式循环切换
+   *
+   * default → acceptEdits → plan → default。切换时按目标模式注入对应提醒：
+   * - 进 plan：完整进入提醒（含 plan 文件信息）
+   * - 出 plan（→ default）：退出提醒
+   * - 进 acceptEdits：acceptEdits 提醒
+   */
+  const handleCycleMode = useCallback(() => {
+    const current = chat.session.permissionMode;
+    const next = getNextPermissionMode(current);
+    chat.session.setPermissionMode(next);
+    const planPath = getPlanFilePath(workDir, chat.session.planSlug);
+    const isExists = planFileExists(workDir, chat.session.planSlug);
+    // 注入对应切换提醒
+    if (next === 'plan') {
+      chat.session.addSystemReminder(buildPlanModeEnterReminder(planPath, isExists));
+    } else if (current === 'plan') {
+      // 从 plan 切出（→ default，因 acceptEdits→plan 时 next 是 plan）
+      chat.session.addSystemReminder(buildPlanModeExitReminder(planPath, isExists));
+    } else if (next === 'acceptEdits') {
+      chat.session.addSystemReminder(buildAcceptEditsReminder());
+    }
+    bumpMode();
+  }, [chat, workDir, bumpMode]);
+
+  /**
+   * ch13 F7：审批对话框选择回调
+   *
+   * - accept-edits：退出 plan，切到 acceptEdits，注入"已批准"提醒
+   * - default：退出 plan，恢复 default，注入"已批准"提醒
+   * - reject：留 plan，注入"已拒绝"提醒，模型继续规划
+   */
+  const handlePlanApproval = useCallback(
+    (choice: PlanApprovalChoice, _feedback?: string) => {
+      const planPath = planApproval?.planPath ?? '';
+      const isExists = planPath !== '' && planFileExists(workDir, chat.session.planSlug);
+      if (choice === 'reject') {
+        // 拒绝：留 plan 模式，提示模型继续修改计划
+        chat.session.addSystemReminder(
+          'User rejected the plan. Keep planning and revise the plan file.',
+        );
+      } else {
+        // 批准：退出 plan 模式
+        const target: PermissionMode = choice === 'accept-edits' ? 'acceptEdits' : 'default';
+        chat.session.exitPlanMode(target);
+        chat.session.addSystemReminder(buildPlanModeExitReminder(planPath, isExists));
+      }
+      setPlanApproval(null);
+      bumpMode();
+    },
+    [planApproval, chat, workDir, bumpMode],
   );
 
   // ─── 斜杠命令菜单与分发（F1.3） ───
@@ -160,7 +248,9 @@ export function App({
     commandMenu,
     agentRunner,
     providerModel,
+    planDialogOpen: planApproval !== null,
     onToggleVerbose: () => setVerbose((v) => !v),
+    onCycleMode: handleCycleMode,
     onExit: exit,
     onSendText: (text) => {
       void agentRunner.sendMessage(text);
@@ -261,8 +351,10 @@ export function App({
         </ScrollBox>
       </Box>
 
-      {/* 底部输入区：输入框 + OverlayMenu 菜单 */}
+      {/* 底部输入区：模式指示器 + 输入框 + OverlayMenu 菜单 + 审批对话框 */}
       <Box flexDirection="column" flexShrink={0}>
+        {/* ch13：权限模式指示器（非 default 时显示） */}
+        <ModeIndicator mode={chat.session.permissionMode} />
         <InputBar
           value={input}
           disabled={agentRunner.loading}
@@ -292,6 +384,14 @@ export function App({
             }
             onSelect={providerModel.onMenuSelect}
             onCancel={providerModel.onMenuCancel}
+          />
+        )}
+        {/* ch13：ExitPlanMode 审批对话框（plan_exit_request 事件触发） */}
+        {planApproval !== null && (
+          <PlanApprovalDialog
+            planContent={planApproval.planContent}
+            planPath={planApproval.planPath}
+            onSelect={handlePlanApproval}
           />
         )}
       </Box>

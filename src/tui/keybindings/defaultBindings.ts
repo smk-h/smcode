@@ -35,6 +35,8 @@ export const DEFAULT_BINDINGS: readonly KeybindingBlock[] = [
       'ctrl+o': 'chat:toggleVerbose',
       // 命令补全（菜单存在时）
       'tab': 'chat:complete',
+      // 权限模式循环切换（ch13 新增：default → acceptEdits → plan → default）
+      'shift+tab': 'chat:cycleMode',
       // 命令菜单导航
       'up': 'chat:navigateUp',
       'down': 'chat:navigateDown',

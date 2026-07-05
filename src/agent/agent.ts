@@ -9,12 +9,19 @@
  * ======================================================
  */
 
+import { readFileSync } from 'node:fs';
+
 import type { ConversationSession } from '../conversation/session.js';
 import type { ToolResultBlock } from '../conversation/types.js';
 import type { DebugLogger } from '../debug/logger.js';
+import {
+  buildPlanModeReminder,
+  getPlanFilePath,
+  planFileExists,
+} from '../prompt/plan-mode.js';
 import type { Provider, ToolCall } from '../provider/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
-import type { ToolContext } from '../tools/types.js';
+import type { ToolCategory, ToolContext } from '../tools/types.js';
 import type { AgentEvent } from './events.js';
 import { StreamingExecutor, type ExecutedToolCall } from './streaming-executor.js';
 
@@ -110,6 +117,15 @@ export class Agent {
           error: new Error(`达到迭代上限 ${this._maxIterations}，已停止`),
         };
         return;
+      }
+
+      // ch13 F9 plan 模式每轮提醒注入（首轮完整 / 间隔重复完整 / 其余精简）
+      if (this._session.permissionMode === 'plan') {
+        const planPath = getPlanFilePath(this._workDir, this._session.planSlug);
+        const isPlanExists = planFileExists(this._workDir, this._session.planSlug);
+        this._session.addSystemReminder(
+          buildPlanModeReminder(planPath, isPlanExists, iteration),
+        );
       }
 
       let fullText = '';
@@ -229,6 +245,32 @@ export class Agent {
         yield ev;
       }
 
+      // ch13：模型调用了 ExitPlanMode → 回灌工具结果后终止循环，
+      // 由 TUI 渲染审批对话框；审批结果通过下一轮 sendMessage 的
+      // system-reminder 注入（"User approved" / "User rejected"）
+      const hasPlanExit = events.some((ev) => ev.type === 'plan_exit_request');
+      if (hasPlanExit) {
+        // 仍需回灌工具结果（让 ExitPlanMode 的 tool_call 配对合法）
+        const planToolResults: ToolResultBlock[] = toolCalls.map((tc) => {
+          const matched = events.find(
+            (ev) => ev.type === 'tool_result' && ev.toolCallId === tc.id,
+          );
+          const result =
+            matched !== undefined && matched.type === 'tool_result'
+              ? matched.result
+              : { output: 'Error: no result', isError: true };
+          return {
+            toolCallId: tc.id,
+            content: this._truncateOutput(result.output),
+            isError: result.isError,
+          };
+        });
+        this._session.addToolResults(planToolResults);
+        looping = false;
+        yield { type: 'loop_complete', stopReason: 'end_turn' };
+        continue;
+      }
+
       // F2-4 连续未知工具检测：本轮全部未注册才递增，混入任一已注册即重置
       const allUnknown = toolCalls.every(
         (tc) => this._registry.get(tc.name) === undefined,
@@ -312,7 +354,51 @@ export class Agent {
     };
 
     for (const tc of toolCalls) {
+      // ch13 F11 ExitPlanMode 检测：置于批处理分组最早处。
+      // ExitPlanMode 的 category='read'，若不提前拦截会落入下方 readBatch 的
+      // Promise.all 并发批，无法产出 plan_exit_request 事件。
+      if (tc.name === 'ExitPlanMode') {
+        // 先冲掉已攒的只读批，保序
+        await flushReadBatch();
+        const planPath = getPlanFilePath(this._workDir, this._session.planSlug);
+        let planContent = '';
+        try {
+          planContent = readFileSync(planPath, 'utf-8');
+        } catch {
+          // plan 文件不存在——planContent 保持空串，对话框显示空内容
+        }
+        // 产出审批请求事件（透传给 TUI 渲染对话框）
+        events.push({ type: 'plan_exit_request', planContent, planPath });
+        // 同时产出一条正常 tool_result，让历史 tool_call 配对合法
+        events.push({
+          type: 'tool_result',
+          toolCallId: tc.id,
+          toolName: tc.name,
+          result: {
+            output: 'Plan submitted. Waiting for user approval.',
+            isError: false,
+          },
+          elapsed: 0,
+        });
+        continue; // 不执行工具的 execute、不进批处理
+      }
+
+      // ch13 F5 plan 模式工具硬拦截：非只读工具且非 plan 文件路径 → 返回错误
       const category = this._registry.get(tc.name)?.category ?? 'command';
+      const blockReason = this._checkPlanModeBlock(tc.name, category, tc.arguments);
+      if (blockReason !== '') {
+        // 先冲掉已攒的只读批，保序
+        await flushReadBatch();
+        events.push({
+          type: 'tool_result',
+          toolCallId: tc.id,
+          toolName: tc.name,
+          result: { output: `Error: ${blockReason}`, isError: true },
+          elapsed: 0,
+        });
+        continue; // 拦截，不执行
+      }
+
       if (category === 'read') {
         // 攒连续只读，等遇到写入/命令或结尾时一起并发
         readBatch.push(tc);
@@ -329,6 +415,51 @@ export class Agent {
     await flushReadBatch();
 
     return events;
+  }
+
+  /**
+   * plan 模式工具拦截判定（ch13 F5）
+   *
+   * 规则：
+   * - 非 plan 模式 → 不拦截（default / acceptEdits 全放行）
+   * - plan 模式 + category='read' → 放行（ReadFile / Glob / Grep）
+   * - plan 模式 + 非 read + 目标路径在 .smcode/plans/ → 放行（让模型写 plan 文件）
+   * - plan 模式 + 非 read + 其他路径 → 拦截，返回拒绝原因
+   *
+   * 路径豁免：检查工具参数中的 file_path（WriteFile / EditFile）是否落在
+   * plan 目录内。Bash 一律拦截（命令解析复杂，plan 阶段不应执行任何命令）。
+   *
+   * @param name - 工具名
+   * @param category - 工具安全分类（由调用方通过 registry 反查）
+   * @param args - 工具调用参数
+   * @returns 拦截原因（空串表示放行）
+   */
+  private _checkPlanModeBlock(
+    _name: string,
+    category: ToolCategory,
+    args: Record<string, unknown>,
+  ): string {
+    // 非 plan 模式不拦截
+    if (this._session.permissionMode !== 'plan') {
+      return '';
+    }
+    // plan 模式下只读工具放行
+    if (category === 'read') {
+      return '';
+    }
+    // plan 模式下非只读工具：检查目标路径是否在 plan 目录内（豁免）
+    const filePath = typeof args.file_path === 'string' ? args.file_path : '';
+    if (filePath !== '') {
+      const planPath = getPlanFilePath(this._workDir, this._session.planSlug);
+      const planDir = planPath.substring(0, planPath.length - `${this._session.planSlug}.md`.length);
+      // 规范化比较：resolve 后 startsWith plan 目录
+      const resolved = filePath.replace(/\\/g, '/');
+      if (resolved.startsWith(planDir)) {
+        return '';
+      }
+    }
+    // 其余一律拦截
+    return `plan mode is active — only read-only tools and writes to the plan file (in .smcode/plans/) are allowed. Tool was blocked.`;
   }
 
   /**

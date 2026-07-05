@@ -12,9 +12,29 @@
 import type { ChatMessage, ChatStreamChunk, ToolCall } from '../provider/types.js';
 import type { ConversationMessage, ToolResultBlock } from './types.js';
 
+/** 权限模式三态：default 默认审批 / acceptEdits 自动接受编辑 / plan 只读规划 */
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan';
+
+/**
+ * 生成 plan 文件 slug（内联私有函数，不导出）
+ *
+ * 内联在此处而非放在 prompt/plan-mode.ts，是为了避免循环依赖：
+ * plan-mode.ts 需 import PermissionMode type，若它再导出 slug 给 session
+ * 用就成环。返回形如 `plan-1a2b3c-x7z9` 的会话内固定标识。
+ * @returns 形如 `plan-<base36 时间戳>-<4 位随机>` 的 slug
+ */
+function generatePlanSlug(): string {
+  const ts = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `plan-${ts}-${rand}`;
+}
+
 /** 当前对话会话，在内存中维护用户与助手的消息历史 */
 export class ConversationSession {
   private _messages: ConversationMessage[] = [];
+  private _permissionMode: PermissionMode = 'default';
+  private _prePlanMode: PermissionMode | null = null;
+  private readonly _planSlug: string = generatePlanSlug();
 
   /**
    * @param systemPrompt - 可选的系统提示词，置于历史首条
@@ -153,6 +173,63 @@ export class ConversationSession {
         content: `<system-reminder>\n${content}\n</system-reminder>`,
       },
     ];
+  }
+
+  /**
+   * 当前权限模式
+   * @returns 权限模式（default / acceptEdits / plan）
+   */
+  public get permissionMode(): PermissionMode {
+    return this._permissionMode;
+  }
+
+  /**
+   * 进入 plan 模式前缓存的原模式（仅 plan 模式期间有值）
+   * @returns 缓存的模式；非 plan 模式时为 null
+   */
+  public get prePlanMode(): PermissionMode | null {
+    return this._prePlanMode;
+  }
+
+  /**
+   * 当前会话的 plan 文件 slug（会话内固定，/clear 重建会话时换新）
+   * @returns plan slug 字符串
+   */
+  public get planSlug(): string {
+    return this._planSlug;
+  }
+
+  /**
+   * 直接设置权限模式，不触碰 prePlanMode 缓存
+   *
+   * 供 Shift+Tab 循环切换使用——循环切换不需要缓存原模式。
+   * @param mode - 目标权限模式
+   */
+  public setPermissionMode(mode: PermissionMode): void {
+    this._permissionMode = mode;
+  }
+
+  /**
+   * 进入 plan 模式：缓存当前模式到 prePlanMode，再切到 plan
+   *
+   * 供 /plan 命令使用——/plan 是单向进入，需要记住原模式以便
+   * ExitPlanMode 退出时恢复。
+   */
+  public enterPlanMode(): void {
+    this._prePlanMode = this._permissionMode;
+    this._permissionMode = 'plan';
+  }
+
+  /**
+   * 退出 plan 模式：恢复 prePlanMode 缓存或用 target，清空 prePlanMode
+   *
+   * 供 ExitPlanMode 审批对话框的"批准"分支使用。审批选择决定退出后落到
+   * 哪种模式：acceptEdits / default（拒绝分支不调此方法，留 plan）。
+   * @param target - 可选目标模式；缺省时恢复 prePlanMode 缓存
+   */
+  public exitPlanMode(target?: PermissionMode): void {
+    this._permissionMode = target ?? this._prePlanMode ?? 'default';
+    this._prePlanMode = null;
   }
 
   /**

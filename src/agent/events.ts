@@ -48,4 +48,6 @@ export type AgentEvent =
   /** 整个 ReAct 循环结束——驱动 TUI 回空闲态，stopReason 区分停止条件 */
   | { type: 'loop_complete'; stopReason: LoopStopReason }
   /** 运行出错（兜底，N3） */
-  | { type: 'error'; error: Error };
+  | { type: 'error'; error: Error }
+  /** 模型调用了 ExitPlanMode，请求用户审批计划（ch13 新增） */
+  | { type: 'plan_exit_request'; planContent: string; planPath: string };

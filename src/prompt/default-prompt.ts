@@ -1,11 +1,11 @@
 /**
  * =====================================================
  * Copyright © sumu. 2026-present. Tech. Co., Ltd. All rights reserved.
- * File name  : conversation/prompts.ts
+ * File name  : prompt/default-prompt.ts
  * Author     : sumu
  * Date       : 2026/07/05
  * Version    : 0.0.0
- * Description: 默认系统提示词等对话语义常量
+ * Description: 默认系统提示词常量（后续章节扩展为模块化提示词装配）
  * ======================================================
  */
 
