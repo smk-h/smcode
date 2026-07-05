@@ -133,9 +133,14 @@ export function KeybindingProvider({
         if (chordTimeoutRef.current !== null) {
           clearChord();
         }
-        // 字符输入兜底：可见单字符 → 触发 chat:type
+        // 字符输入兜底：可见字符 → 触发 chat:type
+        //
+        // 注意 length >= 1 而非 === 1：IME（中文输入法）确认候选词后产出的
+        // 是 UTF-8 多字节字符（如「你」长度为 1 码点但 input 字符串可能含
+        // 多字节序列），用 === 1 会把中文字符挡掉导致输入丢失。只要非空串、
+        // 非修饰键/功能键，就当可见字符交由 chat:type 追加（对齐 ch11 行为）。
         const isVisibleChar =
-          input.length === 1
+          input.length >= 1
           && !key.ctrl
           && !key.meta
           && !key.return

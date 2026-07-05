@@ -171,7 +171,10 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
     });
   });
 
-  // chat:type — 原可见字符逻辑（追加字符并刷新建议；引擎兜底触发，input 是单字符）
+  // chat:type — 原可见字符逻辑（追加字符并刷新建议）
+  //
+  // 注意：inputChar 可能是单字符（英文），也可能是 IME 确认后产出的多字节
+  // 字符串（中文/日文等），直接整体追加（对齐 ch11 行为）。
   useKeybinding('chat:type', (inputChar) => {
     if (isMenuOpen()) {
       return;
