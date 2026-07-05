@@ -20,6 +20,7 @@ import { describe, expect, it } from 'bun:test';
 import { Agent } from '../../src/agent/agent.js';
 import type { AgentEvent } from '../../src/agent/events.js';
 import { ConversationSession } from '../../src/conversation/session.js';
+import { getPlanFilePath } from '../../src/prompt/plan-mode.js';
 import type {
   ChatMessage,
   ChatStreamChunk,
@@ -175,6 +176,51 @@ describe('Agent plan mode 工具拦截', () => {
       expect(tr?.result.output).toContain('plan mode is active');
       // execute 未被调用
       expect(stub.executed).toBe(false);
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('plan 模式下写 plan 目录内文件被放行（路径豁免回归）', async () => {
+    // 回归场景：Windows 下 planDir 含反斜杠、filePath 规范化为正斜杠，
+    // 旧 startsWith 实现永远 false，导致 plan 文件写入被误拦截。
+    const workDir = mkdtempSync(join(tmpdir(), 'smcode-plan-'));
+    try {
+      const session = new ConversationSession();
+      const planPath = getPlanFilePath(workDir, session.planSlug);
+      const provider = new FakeProvider([
+        [
+          {
+            type: 'tool_call',
+            toolCall: {
+              id: 'c1',
+              name: 'StubWrite',
+              arguments: { file_path: planPath },
+            },
+          },
+          { type: 'usage', usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } },
+        ],
+        [{ type: 'content', delta: 'ok' }],
+      ]);
+      session.setPermissionMode('plan');
+      session.addUserMessage('write plan');
+      const stub = new StubWriteTool();
+      const agent = new Agent({
+        provider,
+        registry: createPlanTestRegistry(stub),
+        session,
+        workDir,
+      });
+
+      const events = await collectEvents(agent);
+
+      // plan 目录内放行：tool_result 非错误，execute 被调用
+      const tr = events.find(
+        (e) => e.type === 'tool_result' && e.toolName === 'StubWrite',
+      ) as { type: 'tool_result'; result: ToolResult } | undefined;
+      expect(tr).toBeDefined();
+      expect(tr?.result.isError).toBe(false);
+      expect(stub.executed).toBe(true);
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }

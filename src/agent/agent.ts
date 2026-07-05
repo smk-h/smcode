@@ -11,6 +11,8 @@
 
 import { readFileSync } from 'node:fs';
 
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
+
 import type { ConversationSession } from '../conversation/session.js';
 import type { ToolResultBlock } from '../conversation/types.js';
 import type { DebugLogger } from '../debug/logger.js';
@@ -450,11 +452,17 @@ export class Agent {
     // plan 模式下非只读工具：检查目标路径是否在 plan 目录内（豁免）
     const filePath = typeof args.file_path === 'string' ? args.file_path : '';
     if (filePath !== '') {
+      // 用 path.resolve 规范化双端（消除反斜杠/正斜杠、相对路径、.. 跨越的差异），
+      // 再用 path.relative 判断 filePath 是否落在 plan 目录内。
+      // 注意：旧实现用 startsWith(planDir) 在 Windows 下因分隔符不一致（planDir
+      // 含反斜杠、filePath 规范化为正斜杠）永远 false，导致 plan 文件写入被误拦截。
       const planPath = getPlanFilePath(this._workDir, this._session.planSlug);
-      const planDir = planPath.substring(0, planPath.length - `${this._session.planSlug}.md`.length);
-      // 规范化比较：resolve 后 startsWith plan 目录
-      const resolved = filePath.replace(/\\/g, '/');
-      if (resolved.startsWith(planDir)) {
+      const planDir = dirname(planPath);
+      const absFile = resolve(this._workDir, filePath);
+      const rel = relative(planDir, absFile);
+      // rel 不以 '..' 开头且非绝对路径 → absFile 在 planDir 内（含等于 planDir）
+      const isInsidePlanDir = rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+      if (isInsidePlanDir) {
         return '';
       }
     }
