@@ -43,7 +43,7 @@
 
 ### ModeIndicator（F8）
 
-- [ ] **AC7 非=default 时显示**：plan 显示 `⏸ plan mode on`（planMode 色）；acceptEdits 显示 `⏵⏵ accept edits on`（autoAccept 色）；default 不显示（验证：手动走查）
+- [ ] **AC7 非=default 时显示**：plan 显示 `⏸ plan mode on (shift+tab to cycle)`（planMode 色）；acceptEdits 显示 `⏵⏵ accept edits on (shift+tab to cycle)`（autoAccept 色）；default 不显示；位置在 InputBar footer 左侧，与快捷键提示用 ` · ` 串联（验证：手动走查）
 - [ ] **AC7a 颜色配置就位**：theme.ts 含 `planMode` 与 `autoAccept` 字段（验证：`grep -n "planMode\|autoAccept" src/tui/theme.ts`）
 
 ### 提醒注入（F9）
@@ -57,7 +57,7 @@
 ## 集成
 
 - [ ] **AC14 app.tsx planApproval state**：事件消费含 plan_exit_request 分支；对话框 onSelect 正确调 exitPlanMode + addSystemReminder（验证：审查 app.tsx）
-- [ ] **AC15 ModeIndicator 渲染**：InputBar 上方渲染 ModeIndicator，读 session.permissionMode（验证：审查 app.tsx）
+- [ ] **AC15 ModeIndicator 渲染**：InputBar 接收 permissionMode prop，footer 左侧内联渲染 ModeIndicator（与快捷键提示同行、` · ` 串联），读 session.permissionMode；app.tsx 不再独立渲染 `<ModeIndicator>`（验证：审查 InputBar.tsx + app.tsx）
 - [ ] **AC16 useKeyboardInput 持有 session**：cycleMode handler 能读 session.permissionMode 并切换（验证：审查 useKeyboardInput 入参含 session）
 - [ ] **AC17 Provider 层零改动**：`src/provider/` 下 factory.ts / openai.ts / types.ts 无改动；Provider 接口、ChatStreamChunk、TokenUsage 字段（promptTokens/completionTokens/totalTokens）保持不变；plan mode 完全在 session 层 + agent 层实现（验证：`git diff src/provider/` 无输出 + `npm run build` 通过）
 

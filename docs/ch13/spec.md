@@ -96,7 +96,7 @@ smcode 当前（ch12 后）的相关基础：
     - acceptEdits：symbol='⏵⏵'、title='accept edits'、themeKey='autoAccept'
     - plan：symbol='⏸'、title='plan mode'、themeKey='planMode'
   - F8.2：theme.ts 新增 `autoAccept` 与 `planMode` 两个颜色字段
-  - F8.3：在 InputBar 底部或 app.tsx 输入区上方渲染 ModeIndicator——非 default 时显示 `{symbol} {title} on (shift+tab cycle)`，颜色按 themeKey
+  - F8.3：ModeIndicator 作为内联文本片段嵌入 InputBar footer 行——非 default 时在 footer 左侧显示 `{symbol} {title} on (shift+tab to cycle)`（颜色按 themeKey），与快捷键提示用 ` · ` 串联：`⏸ plan mode on (shift+tab to cycle) · ctrl+o to expand`（对齐 Claude Code PromptInputFooterLeftSide 的 modePart 布局）；default 模式不显示
 
 ### system-reminder 提醒注入（F9）
 
@@ -152,7 +152,7 @@ smcode 当前（ch12 后）的相关基础：
 - **AC4（F4）ExitPlanMode 工具**：注册到工具表；plan 模式下模型可调用；调用后触发审批对话框（验证：手动走查 + 审查工具注册）
 - **AC5（F5）plan 模式拦截**：plan 下 WriteFile/EditFile/Bash（非 .smcode/plans/ 路径）返回错误；ReadFile/Glob/Grep 正常；ExitPlanMode 触发审批（验证：单测 + 手动走查）
 - **AC6（F7）审批对话框**：Markdown 渲染 plan；3 选项 + 拒绝；Shift+Tab 快速批准；Ctrl+G 编辑（验证：手动走查）
-- **AC7（F8）ModeIndicator**：非 default 时底部显示模式符号+标题+颜色；plan 显示 `⏸ plan mode on`；acceptEdits 显示 `⏵⏵ accept edits on`（验证：手动走查）
+- **AC7（F8）ModeIndicator**：非 default 时在 InputBar footer 左侧内联显示模式符号+标题+颜色，与快捷键提示用 ` · ` 串联；plan 显示 `⏸ plan mode on`；acceptEdits 显示 `⏵⏵ accept edits on`（验证：手动走查）
 - **AC8（F9）提醒注入**：plan 模式每轮注入 system-reminder；iteration=1 完整、=2 精简、=6 完整（验证：单测）
 - **AC9（F10）plan 文件**：`.smcode/plans/<slug>.md`；session 持有 slug；`/clear` 生成新 slug（验证：单测）
 - **AC10（N1）default 回归**：`npm run build` 通过；`npm test` 既有全绿（验证：构建+测试）

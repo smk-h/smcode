@@ -9,7 +9,7 @@
 - **`/plan` 命令**：单向进入 plan 模式（非 toggle），进入后模型只能用只读工具调研
 - **ExitPlanMode 真工具**：模型调研完、产出计划后自己调用此工具"申请退出"，触发用户审批对话框
 - **审批对话框**：Markdown 渲染 plan 内容 + 多选项（批准并切 acceptEdits / 批准并切 default / 拒绝继续计划）+ Shift+Tab 快速批准 + Ctrl+G 编辑 plan 文件
-- **ModeIndicator**：底部状态栏显示当前模式（符号 + 标题 + 颜色），plan 模式显示 `⏸ plan mode on`
+- **ModeIndicator**：在输入框 footer 行内联显示当前模式（符号 + 标题 + 颜色），与快捷键提示用 ` · ` 串联；plan 模式显示 `⏸ plan mode on (shift+tab to cycle)`
 - **plan mode 工具限制**：双层防御——系统提示软约束 + Agent 硬拦截（plan 模式下非只读工具返回错误，豁免 plan 文件目录写入）
 - **acceptEdits 自动放行**：acceptEdits 模式下工作目录内的写入工具与文件系统命令自动放行，不再逐个审批
 - **system-reminder 注入**：plan 模式下每轮按详略注入提醒（首轮完整、间隔重复、其余精简）
@@ -20,7 +20,7 @@
 - ExitPlanMode 是真工具（注册到工具表），模型自驱调用，Agent 检测后弹审批对话框
 - plan 内容存磁盘（`.smcode/plans/<slug>.md`），ExitPlanMode 工具从磁盘读，不存工具参数
 - 审批对话框是新建专属组件（Markdown 渲染 + Select 选项 + Ctrl+G 编辑）
-- ModeIndicator 在 InputBar 底部或独立状态行渲染
+- ModeIndicator 在 InputBar footer 行内联渲染（与快捷键提示同行，用 ` · ` 串联），不另起独立状态行
 
 ## 这一章不做的事
 

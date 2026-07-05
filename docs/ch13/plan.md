@@ -21,7 +21,7 @@
     │
     ├─ session.setPermissionMode('plan')     ← 缓存 prePlanMode
     ├─ session.addSystemReminder(进入提醒)
-    └─ ModeIndicator 更新（⏸ plan mode on）
+    └─ ModeIndicator 更新（⏸ plan mode on，InputBar footer 内联）
     │
     ▼
 Agent.run() 每轮 iteration++:
@@ -214,9 +214,9 @@ plan:        { symbol:'⏸', title:'plan mode', themeKey:'planMode' }
 
 ### src/tui/components/ModeIndicator.tsx（新建，F8）
 
-**职责：** 底部模式指示器。
-**渲染：** 非 default 时显示 `{symbol} {title} on (shift+tab cycle)`，颜色按 themeKey
-**位置：** 嵌入 InputBar 底部或 app.tsx 输入区上方
+**职责：** 模式指示器（内联文本片段，无外层 Box）。
+**渲染：** 非 default 时返回单个 `<Text>` 片段 `{symbol} {title} on (shift+tab to cycle)`（颜色按 themeKey），供调用方在 footer 同一行用 ` · ` 与其他状态项串联；default 返回 null
+**位置：** 嵌入 InputBar footer 行左侧（与快捷键提示同行），不再作为输入框上方独立行
 
 ### src/tui/keybindings/defaultBindings.ts（修改，F2）
 
@@ -234,7 +234,7 @@ plan:        { symbol:'⏸', title:'plan mode', themeKey:'planMode' }
 - 渲染区：planApproval 非空时渲染 PlanApprovalDialog
 - PlanApprovalDialog 的 onSelect 回调：根据选择调 `session.exitPlanMode(target)` / 留 plan + 反馈、清 planApproval state
 - commandContext 新增 `setPermissionMode` 字段
-- 渲染 ModeIndicator（读 session.permissionMode）
+- 向 InputBar 传 `permissionMode={chat.session.permissionMode}` prop（ModeIndicator 由 InputBar footer 内联渲染，app.tsx 不再独立渲染 `<ModeIndicator>`）
 
 ## 模块交互
 
@@ -249,7 +249,7 @@ app.tsx（组合根）
   ├─ planApproval state ─→ <PlanApprovalDialog onSelect=... />
   │     └─ onSelect → session.exitPlanMode / addSystemReminder
   │
-  ├─ <ModeIndicator mode={session.permissionMode} />
+  ├─ <InputBar permissionMode={session.permissionMode} ... />  ← footer 内联渲染 ModeIndicator
   │
   ├─ useKeyboardInput
   │     └─ chat:cycleMode handler → getNextPermissionMode → session.setPermissionMode
@@ -288,10 +288,11 @@ src/
 │   ├── theme.ts                    ★ 修改：加 planMode/autoAccept 颜色
 │   ├── components/
 │   │   ├── PlanApprovalDialog.tsx  ★ 新建：审批对话框
-│   │   └── ModeIndicator.tsx       ★ 新建：模式指示器
+│   │   ├── ModeIndicator.tsx       ★ 新建：模式指示器（内联文本片段）
+│   │   └── InputBar.tsx            ★ 修改：footer 内联渲染 ModeIndicator（新增 permissionMode prop）
 │   ├── keybindings/defaultBindings.ts ★ 修改：加 shift+tab 绑定
 │   ├── app-hooks/useKeyboardInput.ts  ★ 修改：加 chat:cycleMode handler
-│   └── app.tsx                     ★ 修改：planApproval state + 对话框渲染 + ModeIndicator
+│   └── app.tsx                     ★ 修改：planApproval state + 对话框渲染 + 向 InputBar 传 permissionMode
 └── （其余不变）
 
 tests/
@@ -317,7 +318,7 @@ tests/
 | Markdown 渲染 | 首版用 Text 按行渲染（不引 marked） | plan 是纯文本 markdown，终端简单渲染即可；避免新依赖 |
 | acceptEdits 行为 | 与 default 一致（无 HITL 弹窗），仅视觉区分 | smcode 当前无权限审批系统；acceptEdits 作为循环中间态 + 视觉提示 + 未来预留 |
 | Shift+Tab 在对话框内 | 原始 onKeyDown 处理（不走 keybinding 引擎） | 对齐 Claude Code；对话框内按键语义特殊 |
-| ModeIndicator 位置 | InputBar 上方独立行 | 对齐 Claude Code 底部状态栏；不挤占输入框 |
+| ModeIndicator 位置 | InputBar footer 行内联（与快捷键提示同行，用 ` · ` 串联） | 对齐 Claude Code PromptInputFooterLeftSide 的 modePart 布局；不挤占输入框、不另起一行；ModeIndicator 组件返回内联 `<Text>` 片段（无外层 Box），由 InputBar 在 footer 组装 |
 | Ctrl+G 编辑 | 调用 $EDITOR 打开 plan 文件 | 对齐 Claude Code；用 child_process.spawn |
 
 ## 编码规范

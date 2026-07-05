@@ -18,10 +18,11 @@
 | 新建 | `src/tui/constants/modes.ts` | 模式配置表（F8） |
 | 修改 | `src/tui/theme.ts` | 加 planMode/autoAccept 颜色（F8） |
 | 新建 | `src/tui/components/PlanApprovalDialog.tsx` | 审批对话框（F7） |
-| 新建 | `src/tui/components/ModeIndicator.tsx` | 模式指示器（F8） |
+| 新建 | `src/tui/components/ModeIndicator.tsx` | 模式指示器，内联文本片段（F8） |
+| 修改 | `src/tui/components/InputBar.tsx` | footer 内联渲染 ModeIndicator（新增 permissionMode prop，F8） |
 | 修改 | `src/tui/keybindings/defaultBindings.ts` | 加 shift+tab 绑定（F2） |
 | 修改 | `src/tui/app-hooks/useKeyboardInput.ts` | 加 chat:cycleMode handler（F2） |
-| 修改 | `src/tui/app.tsx` | planApproval state + 对话框 + ModeIndicator + commandContext（F7 接线） |
+| 修改 | `src/tui/app.tsx` | planApproval state + 对话框 + 向 InputBar 传 permissionMode + commandContext（F7 接线） |
 | 新建 | `tests/plan-mode.test.ts` | 提醒 + slug + 路径单测 |
 | 新建 | `tests/permission-mode.test.ts` | 模式循环 + 状态单测 |
 | 新建 | `tests/agent-plan-mode.test.ts` | 拦截 + ExitPlanMode + 注入单测 |
@@ -246,7 +247,7 @@ if (blockReason !== '') {
 4. 实现 `export function ModeIndicator({ mode })`：
    - 若 mode === 'default' 返回 null（不显示）
    - 取 config = PERMISSION_MODE_CONFIG[mode]
-   - 渲染：`<Text color={theme[config.themeKey]}>{config.symbol} {config.title} on</Text>` + dim 色提示 ` (shift+tab cycle)`
+   - 渲染（返回单个内联 `<Text>` 片段，无外层 Box，供 InputBar footer 用 ` · ` 串联）：`<Text color={theme[config.themeKey]}>{config.symbol} {config.title} on <Text color={theme.dim}>(shift+tab to cycle)</Text></Text>`
 
 **验证：** `grep -n "ModeIndicator" src/tui/components/ModeIndicator.tsx` 命中
 
@@ -281,7 +282,7 @@ if (blockReason !== '') {
 5. 渲染区：
    - planApproval 非空时渲染 `<PlanApprovalDialog planContent={...} planPath={...} onSelect={handlePlanApprovalSelect} />`
    - handlePlanApprovalSelect：accept-edits → `chat.session.exitPlanMode('acceptEdits')` + addSystemReminder(exit 提醒)；default → `chat.session.exitPlanMode('default')` + addSystemReminder(exit 提醒)；reject → 留 plan + addSystemReminder(反馈)；最后 `setPlanApproval(null)`
-6. 在 InputBar 上方渲染 `<ModeIndicator mode={chat.session.permissionMode} />`
+6. 向 InputBar 传 `permissionMode={chat.session.permissionMode}` prop（ModeIndicator 由 InputBar footer 内联渲染；app.tsx 不再独立渲染 `<ModeIndicator>`，import 也相应移除）
 7. useKeyboardInput 入参补 `session: chat.session`（供 cycleMode handler 用）
 
 **验证：** `grep -n "planApproval\|PlanApprovalDialog\|ModeIndicator\|enterPlanMode" src/tui/app.tsx` 命中

@@ -29,7 +29,6 @@ import { createToolRegistry } from '../tools/registry.js';
 
 import { AssistantMessage } from './components/AssistantMessage.js';
 import { InputBar } from './components/InputBar.js';
-import { ModeIndicator } from './components/ModeIndicator.js';
 import { OverlayMenu } from './components/OverlayMenu.js';
 import { PlanApprovalDialog, type PlanApprovalChoice } from './components/PlanApprovalDialog.js';
 import { StatusIndicator } from './components/StatusIndicator.js';
@@ -351,15 +350,14 @@ export function App({
         </ScrollBox>
       </Box>
 
-      {/* 底部输入区：模式指示器 + 输入框 + OverlayMenu 菜单 + 审批对话框 */}
+      {/* 底部输入区：输入框（footer 内联模式指示器）+ OverlayMenu 菜单 + 审批对话框 */}
       <Box flexDirection="column" flexShrink={0}>
-        {/* ch13：权限模式指示器（非 default 时显示） */}
-        <ModeIndicator mode={chat.session.permissionMode} />
         <InputBar
           value={input}
           disabled={agentRunner.loading}
           suggestions={commandMenu.suggestions}
           selectedSuggestion={commandMenu.selectedIndex}
+          permissionMode={chat.session.permissionMode}
           shortcutHint={
             agentRunner.loading
               ? 'esc to interrupt'

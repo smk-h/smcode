@@ -13,7 +13,9 @@
 import React, { memo } from 'react';
 import { Box, Text } from '@smai-kit/smink';
 
+import type { PermissionMode } from '../../conversation/session.js';
 import { CommandSuggestionList } from './CommandSuggestionList.js';
+import { ModeIndicator } from './ModeIndicator.js';
 import { USER_POINTER } from '../constants/figures.js';
 import { getCommandQuery } from '../../commands/registry.js';
 import type { CommandSuggestion } from '../../commands/types.js';
@@ -33,6 +35,8 @@ export interface InputBarProps {
   suggestions?: CommandSuggestion[];
   /** 当前选中建议项索引（-1 表无选中） */
   selectedSuggestion?: number;
+  /** 当前权限模式（非 default 时在 footer 内联渲染模式指示器） */
+  permissionMode?: PermissionMode;
 }
 
 /**
@@ -54,6 +58,7 @@ function InputBarComponent({
   shortcutHint,
   suggestions,
   selectedSuggestion,
+  permissionMode,
 }: InputBarProps): React.JSX.Element {
   const defaultPlaceholder = disabled
     ? '等待回复中...'
@@ -61,6 +66,8 @@ function InputBarComponent({
   const inputPlaceholder = placeholder ?? defaultPlaceholder;
   const hint = shortcutHint ?? '? for shortcuts';
   const hasSuggestions = (suggestions?.length ?? 0) > 0;
+  // 非默认模式时 footer 左侧内联渲染模式指示器（对齐 Claude Code）
+  const showMode = permissionMode !== undefined && permissionMode !== 'default';
 
   return (
     <Box flexDirection="column" marginTop={1} flexShrink={0}>
@@ -91,7 +98,7 @@ function InputBarComponent({
       </Box>
 
       {/* 底部区域：有命令建议时渲染菜单（对齐 Claude Code PromptInputFooter 替换语义），
-          否则显示快捷键提示行 */}
+          否则显示快捷键提示行（左：模式指示器 · 快捷键；右：发送/等待状态） */}
       {hasSuggestions ? (
         <CommandSuggestionList
           suggestions={suggestions!}
@@ -100,7 +107,15 @@ function InputBarComponent({
         />
       ) : (
         <Box justifyContent="space-between" paddingX={1}>
-          <Text color={theme.dim}>{hint}</Text>
+          <Box flexShrink={0}>
+            {showMode && permissionMode !== undefined && (
+              <>
+                <ModeIndicator mode={permissionMode} />
+                <Text color={theme.dim}> · </Text>
+              </>
+            )}
+            <Text color={theme.dim}>{hint}</Text>
+          </Box>
           <Text color={theme.dim}>
             {disabled ? 'esc to interrupt' : 'Enter 发送'}
           </Text>
