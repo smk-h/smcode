@@ -169,3 +169,26 @@ export function buildPlanModeExitReminder(
 export function buildAcceptEditsReminder(): string {
   return acceptEditsReminder;
 }
+
+/** 重新进入 plan 模式的提醒模板（plan 文件已存在时注入，提醒模型继续上次未完的工作） */
+const planModeReentryTemplate = `You have re-entered plan mode. Your previous plan file is at ${PLAN_PATH_PLACEHOLDER}. Review it and continue from where you left off. You can update, refine, or restart the plan as needed. Follow the same 5-phase workflow as before.`;
+
+/**
+ * 构造重新进入 plan 模式的提醒（ch14 新增）
+ *
+ * 触发时机：用户经 Shift+Tab 重新进入 plan，且 plan 文件已存在。
+ * plan 文件不存在时返回空串（不注入）——首次进入或会话 /clear 后无旧 plan，
+ * 此时重新进入等同首次进入，由首轮 buildPlanModeReminder 承载完整提醒。
+ * @param planPath - plan 文件绝对路径
+ * @param isPlanExists - plan 文件是否已存在
+ * @returns 重入提醒文本；plan 文件不存在时返回空串
+ */
+export function buildPlanModeReentryReminder(
+  planPath: string,
+  isPlanExists: boolean,
+): string {
+  if (!isPlanExists) {
+    return '';
+  }
+  return planModeReentryTemplate.replace(PLAN_PATH_PLACEHOLDER, planPath);
+}

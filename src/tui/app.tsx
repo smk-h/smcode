@@ -11,17 +11,18 @@
  * ======================================================
  */
 
-import React, { useCallback, useContext, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { Box, ScrollBox, TerminalSizeContext, Text, useApp } from '@smai-kit/smink';
 
 import type { ProviderItemConfig } from '../config/types.js';
 import { ConversationSession, type PermissionMode } from '../conversation/session.js';
 import { DebugLogger } from '../debug/logger.js';
-import { DEFAULT_SYSTEM_PROMPT } from '../prompt/default-prompt.js';
+import { buildSystemPrompt, detectEnvironment } from '../prompt/builder.js';
 import {
   buildAcceptEditsReminder,
   buildPlanModeEnterReminder,
   buildPlanModeExitReminder,
+  buildPlanModeReentryReminder,
   getPlanFilePath,
   planFileExists,
 } from '../prompt/plan-mode.js';
@@ -78,17 +79,6 @@ export function App({
   const terminalSize = useContext(TerminalSizeContext);
   const columns = terminalSize.columns;
 
-  // ─── 会话历史（喂给 Agent / 模型，组合层负责实例化） ───
-  const session = useMemo(
-    () => new ConversationSession(DEFAULT_SYSTEM_PROMPT),
-    [],
-  );
-
-  // ─── 会话与展示消息（F1.1 + F2 精准更新） ───
-  const chat = useChatMessages(session);
-  // ─── 轮次计时与思考状态机（F1.6） ───
-  const turn = useTurnProgress();
-
   const [input, setInput] = useState('');
   // 详情展开模式（ctrl+o 切换）
   const [verbose, setVerbose] = useState(false);
@@ -101,6 +91,9 @@ export function App({
   // 触发 React 重渲染；用此计数器在模式变更时强制刷新（ModeIndicator 重绘）
   const [, setModeTick] = useState(0);
   const bumpMode = useCallback(() => setModeTick((n) => n + 1), []);
+  // ch14：会话内「曾退出过 plan」标志——供 Shift+Tab 重新进入 plan 时
+  // 判断是否注入 buildPlanModeReentryReminder（plan 文件已存在时才注入）
+  const hasExitedPlanRef = useRef(false);
 
   // 工作目录（agent 与 plan 文件路径的 cwd 基准）
   const workDir = process.cwd();
@@ -119,13 +112,43 @@ export function App({
   }, [debug]);
 
   // ─── Provider/Model 状态与切换（F1.4） ───
+  // 注意：onAnnounce/onClearInput 引用 chat，但 chat 在 session 之后才创建；
+  // 这里先声明一个 chat 占位 ref，session 装配后再赋值。为避免循环依赖，
+  // providerModel 的回调用 ref 解耦——chatRef.current 在 session 创建后被赋值。
+  const chatRef = useRef<{ appendAssistantText: (msg: string) => void } | null>(null);
   const providerModel = useProviderModel({
     initialProvider,
     allProviders,
-    onAnnounce: (msg) => chat.appendAssistantText(msg),
+    onAnnounce: (msg) => chatRef.current?.appendAssistantText(msg),
     onClearInput: () => setInput(''),
     logger,
   });
+
+  // ─── 环境探测 + 系统提示装配（ch14）───
+  // env 依赖 providerModel.modelName（当前模型标识），需在 providerModel 之后。
+  // detectEnvironment 有副作用（调 git、取日期），用 useMemo 在 workDir/model
+  // 变化时重新探测一次、缓存结果。
+  const env = useMemo(() => {
+    const detected = detectEnvironment(workDir);
+    detected.model = providerModel.modelName;
+    return detected;
+  }, [workDir, providerModel.modelName]);
+
+  // ─── 会话历史（喂给 Agent / 模型，组合层负责实例化） ───
+  // systemPrompt 由 buildSystemPrompt 装配（8 个固定 Section + 环境），env 变化
+  // （workDir 或 model 切换）时重建 session；同一 env 跨渲染结果稳定（N1）。
+  const session = useMemo(
+    () => new ConversationSession(buildSystemPrompt(env)),
+    [env],
+  );
+
+  // ─── 会话与展示消息（F1.1 + F2 精准更新） ───
+  const chat = useChatMessages(session);
+  // chat 创建后回填 chatRef，让 providerModel 的回调能引用到 chat
+  chatRef.current = chat;
+
+  // ─── 轮次计时与思考状态机（F1.6） ───
+  const turn = useTurnProgress();
 
   // ─── Agent 编排（F1.2） ───
   const agentRunner = useAgentRunner({
@@ -144,11 +167,11 @@ export function App({
   const commandContext = useMemo(
     () => ({
       clearDisplayMessages: () => chat.clearMessages(),
-      // /clear 用：重建 session（保留系统提示词），重置 token 与轮次
+      // /clear 用：重建 session（重新装配结构化系统提示），重置 token 与轮次
       // commandContext.resetSession 是 commands 层对外契约字段名，不可改；
       // 内部调 chat.replaceSession 传入新建的 session 实例
       resetSession: () => chat.replaceSession(
-        new ConversationSession(DEFAULT_SYSTEM_PROMPT),
+        new ConversationSession(buildSystemPrompt(env)),
       ),
       tokenUsage: agentRunner.tokenUsage,
       providerName: providerModel.providerName,
@@ -166,29 +189,44 @@ export function App({
       planSlug: chat.session.planSlug,
     }),
     // sendMessage 不进依赖（本地命令内置 handler 不使用它，避免闭包重建）
-    [chat, agentRunner.tokenUsage, providerModel, turn.iteration, workDir, bumpMode],
+    // env 进依赖：/clear 重建需引用最新的 systemPrompt
+    [chat, agentRunner.tokenUsage, providerModel, turn.iteration, workDir, env, bumpMode],
   );
 
   /**
-   * ch13 F2：Shift+Tab 权限模式循环切换
+   * ch13 F2 + ch14 Reentry：Shift+Tab 权限模式循环切换
    *
    * default → acceptEdits → plan → default。切换时按目标模式注入对应提醒：
-   * - 进 plan：完整进入提醒（含 plan 文件信息）
-   * - 出 plan（→ default）：退出提醒
+   * - 进 plan（首次）：完整进入提醒（含 plan 文件信息）
+   * - 进 plan（重入，曾退出过 plan 且 plan 文件已存在）：额外注入 Reentry 提醒，
+   *   提示模型「继续上次未完的工作」而非从头规划
+   * - 出 plan（→ default）：退出提醒；同时标记 hasExitedPlanRef=true 供后续重入判断
    * - 进 acceptEdits：acceptEdits 提醒
    */
   const handleCycleMode = useCallback(() => {
     const current = chat.session.permissionMode;
     const next = getNextPermissionMode(current);
+    // 重入判定：next 是 plan 且当前不在 plan（避免 plan→plan 误判）且曾退出过 plan
+    const isReentry = next === 'plan' && current !== 'plan' && hasExitedPlanRef.current;
     chat.session.setPermissionMode(next);
     const planPath = getPlanFilePath(workDir, chat.session.planSlug);
     const isExists = planFileExists(workDir, chat.session.planSlug);
     // 注入对应切换提醒
     if (next === 'plan') {
       chat.session.addSystemReminder(buildPlanModeEnterReminder(planPath, isExists));
+      // ch14：重入时额外注入 Reentry（plan 文件已存在时才非空）
+      if (isReentry) {
+        const reentry = buildPlanModeReentryReminder(planPath, isExists);
+        if (reentry) {
+          chat.session.addSystemReminder(reentry);
+        }
+        hasExitedPlanRef.current = false;
+      }
     } else if (current === 'plan') {
       // 从 plan 切出（→ default，因 acceptEdits→plan 时 next 是 plan）
       chat.session.addSystemReminder(buildPlanModeExitReminder(planPath, isExists));
+      // ch14：标记曾退出 plan，供后续 Shift+Tab 重入时判断
+      hasExitedPlanRef.current = true;
     } else if (next === 'acceptEdits') {
       chat.session.addSystemReminder(buildAcceptEditsReminder());
     }
@@ -216,6 +254,8 @@ export function App({
         const target: PermissionMode = choice === 'accept-edits' ? 'acceptEdits' : 'default';
         chat.session.exitPlanMode(target);
         chat.session.addSystemReminder(buildPlanModeExitReminder(planPath, isExists));
+        // ch14：标记曾退出 plan，供后续 Shift+Tab 重入时判断是否注入 Reentry
+        hasExitedPlanRef.current = true;
       }
       setPlanApproval(null);
       bumpMode();

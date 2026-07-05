@@ -36,12 +36,14 @@ export interface ChatMessage {
 
 /** Token 用量统计 */
 export interface TokenUsage {
-  /** 提示 token 数量 */
+  /** 提示 token 数量（已扣除缓存命中部分，避免双计） */
   promptTokens: number;
   /** 生成 token 数量 */
   completionTokens: number;
   /** 总 token 数量 */
   totalTokens: number;
+  /** 缓存命中复用的 token 数（OpenAI 兼容端点 prompt_tokens_details.cached_tokens，缺失为 0） */
+  cachedTokens: number;
 }
 
 /** Token 用量零值（会话起点、/clear 重置时复用） */
@@ -49,6 +51,7 @@ export const INITIAL_TOKEN_USAGE: TokenUsage = {
   promptTokens: 0,
   completionTokens: 0,
   totalTokens: 0,
+  cachedTokens: 0,
 };
 
 /** Provider 流式返回的最小单元 */

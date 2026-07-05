@@ -152,6 +152,7 @@ export function useAgentRunner(params: UseAgentRunnerParams): AgentRunnerApi {
                 completionTokens:
                   previous.completionTokens + ev.usage.completionTokens,
                 totalTokens: previous.totalTokens + ev.usage.totalTokens,
+                cachedTokens: previous.cachedTokens + ev.usage.cachedTokens,
               }));
               break;
 

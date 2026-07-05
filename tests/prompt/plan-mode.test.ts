@@ -17,6 +17,7 @@ import {
   buildPlanModeEnterReminder,
   buildPlanModeExitReminder,
   buildPlanModeReminder,
+  buildPlanModeReentryReminder,
   getPlanFilePath,
   planFileExists,
 } from '../../src/prompt/plan-mode.js';
@@ -90,5 +91,22 @@ describe('切换提醒构造器', () => {
   it('buildAcceptEditsReminder 含 accept-edits 声明', () => {
     const reminder = buildAcceptEditsReminder();
     expect(reminder).toContain('accept-edits mode');
+  });
+});
+
+describe('buildPlanModeReentryReminder（ch14 重新进入 plan 模式）', () => {
+  const planPath = '/work/.smcode/plans/plan-abc.md';
+
+  it('plan 文件存在时返回含 re-entered 声明与 plan 路径的文本', () => {
+    const reentry = buildPlanModeReentryReminder(planPath, true);
+    expect(reentry).toContain('re-entered plan mode');
+    expect(reentry).toContain(planPath);
+    // 提示继续上次未完的工作
+    expect(reentry).toContain('continue');
+  });
+
+  it('plan 文件不存在时返回空串（不注入）', () => {
+    const reentry = buildPlanModeReentryReminder(planPath, false);
+    expect(reentry).toBe('');
   });
 });

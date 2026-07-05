@@ -215,12 +215,21 @@ export class OpenAIProvider implements Provider {
       }
 
       if (chunk.usage) {
+        // 解析缓存命中 token（OpenAI 兼容端点 prompt_tokens_details.cached_tokens）
+        // 缺失时按 0 兜底（N6 健壮性）；promptTokens 减除 cachedTokens 避免双计
+        const cachedTokens =
+          chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
+        const promptTokens = Math.max(
+          0,
+          (chunk.usage.prompt_tokens ?? 0) - cachedTokens,
+        );
         yield {
           type: 'usage',
           usage: {
-            promptTokens: chunk.usage.prompt_tokens ?? 0,
+            promptTokens,
             completionTokens: chunk.usage.completion_tokens ?? 0,
             totalTokens: chunk.usage.total_tokens ?? 0,
+            cachedTokens,
           },
           raw: chunk,
         };
