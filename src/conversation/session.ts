@@ -12,8 +12,14 @@
 import type { ChatMessage, ChatStreamChunk, ToolCall } from '../provider/types.js';
 import type { ConversationMessage, ToolResultBlock } from './types.js';
 
-/** 权限模式三态：default 默认审批 / acceptEdits 自动接受编辑 / plan 只读规划 */
-export type PermissionMode = 'default' | 'acceptEdits' | 'plan';
+/**
+ * 权限模式四态（ch15 扩展）
+ * - default：默认审批，write / command 走人在回路
+ * - acceptEdits：自动接受编辑，write 直接放行、command 走人在回路
+ * - plan：只读规划，仅允许只读工具与 plan 文件写入
+ * - bypassPermissions：全部放行，三类工具都不再询问（黑名单 / 沙箱仍拦）
+ */
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
 
 /**
  * 生成 plan 文件 slug（内联私有函数，不导出）

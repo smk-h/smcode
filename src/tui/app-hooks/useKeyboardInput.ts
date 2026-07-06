@@ -36,6 +36,16 @@ export interface KeyboardInputParams {
   readonly providerModel: ProviderModelApi;
   /** ch13：plan 审批对话框是否打开（打开时各 handler 让出按键给对话框） */
   readonly planDialogOpen: boolean;
+  /** ch15：权限审批对话框是否打开（打开时各 handler 让出按键给对话框） */
+  readonly permissionDialogOpen: boolean;
+  /**
+   * ch15：中断回调（包装 agentRunner.abort，先落地 pending 的 HITL Promise）
+   *
+   * 若提供，则 app:interrupt / chat:cancel 的中断路径走此回调（而非直接
+   * agentRunner.abort），让 app 层有机会先 resolve 悬挂的 permission Promise
+   * 为 deny（N4：避免 HITL 等待中 abort 导致 Promise 悬挂死锁）。
+   */
+  readonly onInterrupt?: () => void;
   /** 切换 verbose 回调（ctrl+o） */
   readonly onToggleVerbose: () => void;
   /** 权限模式循环切换回调（shift+tab，ch13 新增） */
@@ -72,15 +82,17 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
     agentRunner,
     providerModel,
     planDialogOpen,
+    permissionDialogOpen,
+    onInterrupt,
     onToggleVerbose,
     onCycleMode,
     onExit,
     onSendText,
   } = params;
 
-  /** OverlayMenu 或 plan 审批对话框打开时为 true——此时各 handler 让出按键 */
+  /** OverlayMenu / plan 审批 / 权限审批对话框打开时为 true——此时各 handler 让出按键 */
   const isMenuOpen = (): boolean =>
-    providerModel.menuState !== null || planDialogOpen;
+    providerModel.menuState !== null || planDialogOpen || permissionDialogOpen;
   /** 命令建议菜单是否激活 */
   const hasSuggestions = (): boolean => commandMenu.suggestions.length > 0;
 
@@ -90,7 +102,12 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
       return;
     }
     if (loading) {
-      agentRunner.abort();
+      // ch15：优先走 onInterrupt（先落地 pending HITL Promise，N4）
+      if (onInterrupt !== undefined) {
+        onInterrupt();
+      } else {
+        agentRunner.abort();
+      }
     } else {
       onExit();
     }
@@ -102,7 +119,11 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
       return;
     }
     if (loading) {
-      agentRunner.abort();
+      if (onInterrupt !== undefined) {
+        onInterrupt();
+      } else {
+        agentRunner.abort();
+      }
       return;
     }
     if (hasSuggestions()) {

@@ -41,4 +41,6 @@ export const theme = {
   planMode: 'ansi:cyan',
   /** accept-edits 模式指示器颜色（亮品红） */
   autoAccept: 'ansi:magentaBright',
+  /** bypass-permissions 模式指示器颜色（红色，醒目提示危险） */
+  bypass: 'ansi:redBright',
 } as const;

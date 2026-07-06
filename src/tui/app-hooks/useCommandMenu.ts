@@ -196,10 +196,12 @@ export function useCommandMenu(params: UseCommandMenuParams): CommandMenuApi {
         logger?.logCommand(command.name, rawInput, 'local');
         // F2：同步标记 handled（命令已命中），异步加载执行 handler（路径 B）
         // executeFromInput 保持同步签名，handler 结果通过 onLocalResult 回调注入
+        // ch15：解析输入中的参数串（命令名后的部分）传给 handler
+        const parsedArgs = parseSlashCommand(input)?.args ?? '';
         void command.load()
           .then((mod) => {
             try {
-              const result = mod.handler(commandContext);
+              const result = mod.handler(commandContext, parsedArgs);
               // handler 返回字符串 → 作为助手消息追加到展示区
               if (typeof result === 'string') {
                 onLocalResult(result);

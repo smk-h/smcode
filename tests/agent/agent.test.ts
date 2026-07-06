@@ -23,6 +23,7 @@ import type {
 import { ReadFileTool } from '../../src/tools/read-file.js';
 import { ToolRegistry } from '../../src/tools/registry.js';
 import type { Tool, ToolCategory, ToolContext, ToolResult } from '../../src/tools/types.js';
+import { PermissionChecker } from '../../src/permissions/checker.js';
 
 /**
  * 假 Provider：按预设脚本逐块产出，记录调用次数
@@ -78,6 +79,14 @@ function createReadonlyRegistry(): ToolRegistry {
 /** 工作目录（测试用） */
 const WORK_DIR = process.cwd();
 
+/**
+ * ch15：权限判定器桩（共享实例，与 WORK_DIR 绑定）
+ *
+ * 既有 agent 测试默认走 default 模式：read 工具全 allow、不走 HITL，
+ * 注入 checker 后既有行为不变。session 默认 default 模式。
+ */
+const checker = new PermissionChecker(WORK_DIR);
+
 /** 毫秒级 sleep */
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -129,6 +138,7 @@ describe('Agent ReAct 循环', () => {
       registry: createReadonlyRegistry(),
       session,
       workDir: WORK_DIR,
+      checker,
     });
 
     const events = await collectEvents(agent);
@@ -196,6 +206,7 @@ describe('Agent ReAct 循环', () => {
       registry: createReadonlyRegistry(),
       session,
       workDir: WORK_DIR,
+      checker,
     });
 
     const events = await collectEvents(agent);
@@ -248,6 +259,7 @@ describe('Agent ReAct 循环', () => {
       registry: createReadonlyRegistry(),
       session,
       workDir: WORK_DIR,
+      checker,
       maxIterations: 5,
     });
 
@@ -283,6 +295,7 @@ describe('Agent ReAct 循环', () => {
       registry: createReadonlyRegistry(),
       session,
       workDir: WORK_DIR,
+      checker,
     });
 
     const events = await collectEvents(agent);
@@ -351,6 +364,7 @@ describe('Agent ReAct 循环', () => {
       registry: createReadonlyRegistry(),
       session,
       workDir: WORK_DIR,
+      checker,
     });
 
     const events = await collectEvents(agent);
@@ -383,12 +397,15 @@ describe('Agent ReAct 循环', () => {
       [{ type: 'content', delta: 'done' }],
     ]);
     const session = new ConversationSession();
+    // ch15：bypassPermissions 让 write 工具直接执行（保留 ch04 既有保序语义）
+    session.setPermissionMode('bypassPermissions');
     session.addUserMessage('分批测试');
     const agent = new Agent({
       provider,
       registry,
       session,
       workDir: WORK_DIR,
+      checker,
     });
 
     const events = await collectEvents(agent);
@@ -434,6 +451,8 @@ describe('Agent ReAct 循环', () => {
       ],
     ]);
     const session = new ConversationSession();
+    // ch15：bypassPermissions 让 command 工具直接执行（保留 ch04 既有取消语义）
+    session.setPermissionMode('bypassPermissions');
     session.addUserMessage('可取消任务');
     const controller = new AbortController();
     const agent = new Agent({
@@ -441,6 +460,7 @@ describe('Agent ReAct 循环', () => {
       registry,
       session,
       workDir: WORK_DIR,
+      checker,
       abortSignal: controller.signal,
     });
 
@@ -480,6 +500,7 @@ describe('Agent ReAct 循环', () => {
       registry: createReadonlyRegistry(),
       session,
       workDir: WORK_DIR,
+      checker,
     });
 
     const events = await collectEvents(agent);
@@ -508,12 +529,16 @@ describe('Agent ReAct 循环', () => {
       [{ type: 'content', delta: '已处理' }],
     ]);
     const session = new ConversationSession();
+    // ch15：bypassPermissions 让未知工具落到 StreamingExecutor 的 unknown 错误路径
+    // （既有 ch04 兼容语义：unknown tool 结构化错误，循环继续）
+    session.setPermissionMode('bypassPermissions');
     session.addUserMessage('调用未知工具');
     const agent = new Agent({
       provider,
       registry: createReadonlyRegistry(),
       session,
       workDir: WORK_DIR,
+      checker,
     });
 
     const events = await collectEvents(agent);

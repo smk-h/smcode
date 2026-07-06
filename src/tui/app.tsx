@@ -17,6 +17,8 @@ import { Box, ScrollBox, TerminalSizeContext, Text, useApp } from '@smai-kit/smi
 import type { ProviderItemConfig } from '../config/types.js';
 import { ConversationSession, type PermissionMode } from '../conversation/session.js';
 import { DebugLogger } from '../debug/logger.js';
+import { PermissionChecker } from '../permissions/checker.js';
+import type { Decision, PermissionAction } from '../permissions/types.js';
 import { buildSystemPrompt, detectEnvironment } from '../prompt/builder.js';
 import {
   buildAcceptEditsReminder,
@@ -31,6 +33,7 @@ import { createToolRegistry } from '../tools/registry.js';
 import { AssistantMessage } from './components/AssistantMessage.js';
 import { InputBar } from './components/InputBar.js';
 import { OverlayMenu } from './components/OverlayMenu.js';
+import { PermissionDialog } from './components/PermissionDialog.js';
 import { PlanApprovalDialog, type PlanApprovalChoice } from './components/PlanApprovalDialog.js';
 import { StatusIndicator } from './components/StatusIndicator.js';
 import { UserMessage } from './components/UserMessage.js';
@@ -87,6 +90,18 @@ export function App({
     planContent: string;
     planPath: string;
   } | null>(null);
+  // ch15：权限审批对话框状态（onPermissionRequest Ask 触发）
+  const [permissionRequest, setPermissionRequest] = useState<{
+    toolName: string;
+    argsSummary: string;
+    reason: string;
+  } | null>(null);
+  // ch15：HITL Promise resolve 句柄——Dialog onSelect 时落地
+  const permissionResolveRef = useRef<
+    ((v: PermissionAction) => void) | null
+  >(null);
+  // ch15：权限判定器 ref（一次性构造，依赖 workDir；mode 在 check 时显式传）
+  const checkerRef = useRef<PermissionChecker | null>(null);
   // ch13：权限模式切换 tick——session 是 useMemo 实例，setPermissionMode 不
   // 触发 React 重渲染；用此计数器在模式变更时强制刷新（ModeIndicator 重绘）
   const [, setModeTick] = useState(0);
@@ -97,6 +112,11 @@ export function App({
 
   // 工作目录（agent 与 plan 文件路径的 cwd 基准）
   const workDir = process.cwd();
+
+  // ch15：权限判定器一次性构造（workDir 就绪后初始化）
+  if (checkerRef.current === null) {
+    checkerRef.current = new PermissionChecker(workDir);
+  }
 
   // ─── 工具注册中心（一次性创建，F3.1 工厂外迁） ───
   const registry = useMemo(() => createToolRegistry(), []);
@@ -161,6 +181,19 @@ export function App({
     onPlanExitRequest: (planContent, planPath) => {
       setPlanApproval({ planContent, planPath });
     },
+    // ch15：权限判定器与人在回路桥接
+    checker: checkerRef.current,
+    onPermissionRequest: async (toolName, args, decision: Decision) =>
+      new Promise<PermissionAction>((resolve) => {
+        // 把 resolve 句柄存入 ref，Dialog onSelect 时由 app 层落地；
+        // abort 时也由 app 层主动 resolve('deny')（避免 Promise 悬挂，N4）
+        permissionResolveRef.current = resolve;
+        setPermissionRequest({
+          toolName,
+          argsSummary: checkerRef.current!.describeToolAction(toolName, args),
+          reason: decision.reason,
+        });
+      }),
   });
 
   // ─── 命令执行上下文（供本地命令 handler 使用） ───
@@ -182,6 +215,11 @@ export function App({
       permissionMode: chat.session.permissionMode,
       enterPlanMode: () => {
         chat.session.enterPlanMode();
+        bumpMode();
+      },
+      // ch15：直接设置任意权限模式（/permissions mode 用）
+      setPermissionMode: (mode: PermissionMode) => {
+        chat.session.setPermissionMode(mode);
         bumpMode();
       },
       addSystemReminder: (content: string) => chat.session.addSystemReminder(content),
@@ -278,6 +316,22 @@ export function App({
     logger,
   });
 
+  /**
+   * ch15 N4：中断回调——先落地 pending 的 HITL Promise，再 abort
+   *
+   * 用户在 HITL 等待中或流式中按 Ctrl+C / Esc 时，先把悬挂的 permission
+   * Promise resolve 为 'deny'（让 Agent Loop 干净 interrupted 退出，不死锁），
+   * 关闭 Dialog，然后调真正的 agentRunner.abort。
+   */
+  const handleInterrupt = useCallback(() => {
+    if (permissionResolveRef.current !== null) {
+      permissionResolveRef.current('deny');
+      permissionResolveRef.current = null;
+      setPermissionRequest(null);
+    }
+    agentRunner.abort();
+  }, [agentRunner]);
+
   // ─── 键盘输入路由（F1.5） ───
   useKeyboardInput({
     loading: agentRunner.loading,
@@ -288,6 +342,8 @@ export function App({
     agentRunner,
     providerModel,
     planDialogOpen: planApproval !== null,
+    permissionDialogOpen: permissionRequest !== null,
+    onInterrupt: handleInterrupt,
     onToggleVerbose: () => setVerbose((v) => !v),
     onCycleMode: handleCycleMode,
     onExit: exit,
@@ -430,6 +486,20 @@ export function App({
             planContent={planApproval.planContent}
             planPath={planApproval.planPath}
             onSelect={handlePlanApproval}
+          />
+        )}
+        {/* ch15：人在回路权限审批对话框（onPermissionRequest Ask 触发） */}
+        {permissionRequest !== null && (
+          <PermissionDialog
+            toolName={permissionRequest.toolName}
+            argsSummary={permissionRequest.argsSummary}
+            reason={permissionRequest.reason}
+            onSelect={(action: PermissionAction) => {
+              // 落地 HITL Promise + 清理状态
+              permissionResolveRef.current?.(action);
+              permissionResolveRef.current = null;
+              setPermissionRequest(null);
+            }}
           />
         )}
       </Box>

@@ -16,6 +16,8 @@
 import { useCallback, useRef, useState } from 'react';
 
 import { Agent } from '../../agent/agent.js';
+import type { PermissionChecker } from '../../permissions/checker.js';
+import type { Decision, PermissionAction } from '../../permissions/types.js';
 import { INITIAL_TOKEN_USAGE } from '../../provider/types.js';
 import type { Provider, TokenUsage } from '../../provider/types.js';
 import type { ToolRegistry } from '../../tools/registry.js';
@@ -40,6 +42,14 @@ export interface UseAgentRunnerParams {
   workDir: string;
   /** 模型调用了 ExitPlanMode 的回调（ch13 新增：触发审批对话框渲染） */
   onPlanExitRequest?: (planContent: string, planPath: string) => void;
+  /** 权限判定器（ch15 新增：工具执行前的权限流水线） */
+  checker: PermissionChecker;
+  /** 人在回路回调（ch15 新增：权限判定 Ask 时触发，TUI 渲染对话框并 resolve） */
+  onPermissionRequest?: (
+    toolName: string,
+    args: Record<string, unknown>,
+    decision: Decision,
+  ) => Promise<PermissionAction>;
 }
 
 /** useAgentRunner 对外暴露的能力集 */
@@ -60,7 +70,17 @@ export interface AgentRunnerApi {
  * @returns Agent 运行能力集
  */
 export function useAgentRunner(params: UseAgentRunnerParams): AgentRunnerApi {
-  const { provider, registry, chat, turn, logger, workDir, onPlanExitRequest } = params;
+  const {
+    provider,
+    registry,
+    chat,
+    turn,
+    logger,
+    workDir,
+    onPlanExitRequest,
+    checker,
+    onPermissionRequest,
+  } = params;
 
   const [tokenUsage, setTokenUsage] = useState<TokenUsage>(INITIAL_TOKEN_USAGE);
   // 本轮取消控制器——流式态 Esc/Ctrl+C 调 abort()
@@ -103,6 +123,8 @@ export function useAgentRunner(params: UseAgentRunnerParams): AgentRunnerApi {
           workDir,
           abortSignal: abortRef.current?.signal,
           logger: logger ?? undefined,
+          checker,
+          onPermissionRequest,
         });
 
         for await (const ev of agent.run()) {
@@ -202,7 +224,7 @@ export function useAgentRunner(params: UseAgentRunnerParams): AgentRunnerApi {
     },
     // F2 关键修复：依赖数组不含 displayMessages.length（流式状态从 chat ref 读），
     // 消除输入变化导致的 sendMessage 闭包重建
-    [provider, registry, chat, turn, logger, workDir],
+    [provider, registry, chat, turn, logger, workDir, checker, onPermissionRequest],
   );
 
   /** 中断当前循环 */

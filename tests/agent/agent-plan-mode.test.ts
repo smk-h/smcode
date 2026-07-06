@@ -30,6 +30,7 @@ import { ExitPlanModeTool } from '../../src/tools/exit-plan-mode.js';
 import { ReadFileTool } from '../../src/tools/read-file.js';
 import { ToolRegistry } from '../../src/tools/registry.js';
 import type { Tool, ToolCategory, ToolContext, ToolResult } from '../../src/tools/types.js';
+import { PermissionChecker } from '../../src/permissions/checker.js';
 
 /**
  * 假 Provider：按预设脚本逐块产出，记录调用次数
@@ -122,6 +123,7 @@ describe('Agent plan mode 工具拦截', () => {
         registry: createPlanTestRegistry(stub),
         session,
         workDir,
+        checker: new PermissionChecker(workDir),
       });
 
       const events = await collectEvents(agent);
@@ -163,6 +165,7 @@ describe('Agent plan mode 工具拦截', () => {
         registry: createPlanTestRegistry(stub),
         session,
         workDir,
+        checker: new PermissionChecker(workDir),
       });
 
       const events = await collectEvents(agent);
@@ -210,6 +213,7 @@ describe('Agent plan mode 工具拦截', () => {
         registry: createPlanTestRegistry(stub),
         session,
         workDir,
+        checker: new PermissionChecker(workDir),
       });
 
       const events = await collectEvents(agent);
@@ -226,7 +230,9 @@ describe('Agent plan mode 工具拦截', () => {
     }
   });
 
-  it('default 模式下 write 工具正常执行（零拦截回归）', async () => {
+  it('bypassPermissions 模式下 write 工具正常执行（零拦截回归）', async () => {
+    // ch15：default 模式下 write 走 Ask（行为变更），此回归测试改用
+    // bypassPermissions 验证 write 工具能正常执行（保留 ch04 既有执行语义）
     const workDir = mkdtempSync(join(tmpdir(), 'smcode-plan-'));
     try {
       const provider = new FakeProvider([
@@ -240,7 +246,8 @@ describe('Agent plan mode 工具拦截', () => {
         [{ type: 'content', delta: 'ok' }],
       ]);
       const session = new ConversationSession();
-      // default 模式（默认值）
+      // bypassPermissions：write 直接放行（黑名单/沙箱除外）
+      session.setPermissionMode('bypassPermissions');
       session.addUserMessage('write it');
       const stub = new StubWriteTool();
       const agent = new Agent({
@@ -248,11 +255,12 @@ describe('Agent plan mode 工具拦截', () => {
         registry: createPlanTestRegistry(stub),
         session,
         workDir,
+        checker: new PermissionChecker(workDir),
       });
 
       await collectEvents(agent);
 
-      // default 模式 StubWrite 正常执行
+      // bypassPermissions 模式 StubWrite 正常执行
       expect(stub.executed).toBe(true);
     } finally {
       rmSync(workDir, { recursive: true, force: true });
@@ -282,6 +290,7 @@ describe('Agent ExitPlanMode 检测', () => {
         registry: createPlanTestRegistry(stub),
         session,
         workDir,
+        checker: new PermissionChecker(workDir),
       });
 
       const events = await collectEvents(agent);
@@ -327,6 +336,7 @@ describe('Agent plan 模式提醒注入', () => {
         registry: createPlanTestRegistry(stub),
         session,
         workDir,
+        checker: new PermissionChecker(workDir),
       });
 
       await collectEvents(agent);

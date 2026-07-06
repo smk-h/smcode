@@ -23,8 +23,12 @@ describe('getNextPermissionMode 循环顺序', () => {
     expect(getNextPermissionMode('acceptEdits')).toBe('plan');
   });
 
-  it('plan → default（闭环）', () => {
-    expect(getNextPermissionMode('plan')).toBe('default');
+  it('plan → bypassPermissions（ch15 扩展为 4 档循环）', () => {
+    expect(getNextPermissionMode('plan')).toBe('bypassPermissions');
+  });
+
+  it('bypassPermissions → default（闭环）', () => {
+    expect(getNextPermissionMode('bypassPermissions')).toBe('default');
   });
 });
 

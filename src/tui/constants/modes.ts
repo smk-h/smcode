@@ -12,7 +12,7 @@
 import type { PermissionMode } from '../../conversation/session.js';
 
 /** theme.ts 中可被模式指示器使用的颜色字段键 */
-type ThemeKey = 'dim' | 'autoAccept' | 'planMode';
+type ThemeKey = 'dim' | 'autoAccept' | 'planMode' | 'bypass';
 
 /** 单个权限模式的展示配置 */
 export interface ModeConfig {
@@ -28,7 +28,8 @@ export interface ModeConfig {
  * 权限模式 → 展示配置映射
  *
  * default 不显示指示器（symbol 为空串）；acceptEdits 用 ⏵⏵ 双箭头表示
- * "自动接受"；plan 用 ⏸ 暂停符号表示 "只读规划"。
+ * "自动接受"；plan 用 ⏸ 暂停符号表示 "只读规划"；bypassPermissions 用 ⚡
+ * 闪电符号表示 "全部放行"（红色，醒目提示危险）。
  */
 export const PERMISSION_MODE_CONFIG: Record<PermissionMode, ModeConfig> = {
   default: {
@@ -46,10 +47,17 @@ export const PERMISSION_MODE_CONFIG: Record<PermissionMode, ModeConfig> = {
     title: 'plan mode',
     themeKey: 'planMode',
   },
+  bypassPermissions: {
+    symbol: '⚡',
+    title: 'bypass permissions',
+    themeKey: 'bypass',
+  },
 };
 
 /**
- * Shift+Tab 循环切换：default → acceptEdits → plan → default
+ * Shift+Tab 循环切换：default → acceptEdits → plan → bypassPermissions → default
+ *
+ * ch15 扩展为 4 档循环（新增 bypassPermissions「全部放行」）。
  * @param current - 当前权限模式
  * @returns 循环序列中的下一模式
  */
@@ -60,6 +68,8 @@ export function getNextPermissionMode(current: PermissionMode): PermissionMode {
     case 'acceptEdits':
       return 'plan';
     case 'plan':
+      return 'bypassPermissions';
+    case 'bypassPermissions':
       return 'default';
   }
 }

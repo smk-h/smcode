@@ -11,11 +11,11 @@
 
 import { readFileSync } from 'node:fs';
 
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
-
 import type { ConversationSession } from '../conversation/session.js';
 import type { ToolResultBlock } from '../conversation/types.js';
 import type { DebugLogger } from '../debug/logger.js';
+import type { PermissionChecker } from '../permissions/checker.js';
+import type { Decision, PermissionAction } from '../permissions/types.js';
 import {
   buildPlanModeReminder,
   getPlanFilePath,
@@ -23,7 +23,7 @@ import {
 } from '../prompt/plan-mode.js';
 import type { Provider, ToolCall } from '../provider/types.js';
 import type { ToolRegistry } from '../tools/registry.js';
-import type { ToolCategory, ToolContext } from '../tools/types.js';
+import type { ToolContext } from '../tools/types.js';
 import type { AgentEvent } from './events.js';
 import { StreamingExecutor, type ExecutedToolCall } from './streaming-executor.js';
 
@@ -52,6 +52,24 @@ export interface AgentConfig {
   maxIterations?: number;
   /** DEBUG 日志记录器（DEBUG=1 时注入，缺省为 undefined 零开销） */
   logger?: DebugLogger;
+  /**
+   * 权限判定器（ch15 新增，必填）
+   *
+   * 在工具真正提交给 StreamingExecutor 之前介入权限流水线判定，
+   * Deny 包成结构化错误回灌，Ask 触发人在回路。
+   */
+  checker: PermissionChecker;
+  /**
+   * 人在回路回调（ch15 新增，可选）
+   *
+   * 权限判定为 Ask 时由 Agent 调用，TUI 实现并 resolve 用户选择
+   * （allow / allowSession / allowAlways / deny）。缺省时 Ask 降级为 deny。
+   */
+  onPermissionRequest?: (
+    toolName: string,
+    args: Record<string, unknown>,
+    decision: Decision,
+  ) => Promise<PermissionAction>;
 }
 
 /**
@@ -72,6 +90,12 @@ export class Agent {
   private readonly _abortSignal: AbortSignal | undefined;
   private readonly _maxIterations: number;
   private readonly _logger: DebugLogger | undefined;
+  /** 权限判定器（ch15） */
+  private readonly _checker: PermissionChecker;
+  /** 人在回路回调（ch15，缺省时 Ask 降级为 deny） */
+  private readonly _onPermissionRequest:
+    | ((toolName: string, args: Record<string, unknown>, decision: Decision) => Promise<PermissionAction>)
+    | undefined;
 
   /**
    * @param config - Agent 配置
@@ -84,6 +108,8 @@ export class Agent {
     this._abortSignal = config.abortSignal;
     this._maxIterations = config.maxIterations ?? 0;
     this._logger = config.logger;
+    this._checker = config.checker;
+    this._onPermissionRequest = config.onPermissionRequest;
   }
 
   /**
@@ -385,20 +411,69 @@ export class Agent {
         continue; // 不执行工具的 execute、不进批处理
       }
 
-      // ch13 F5 plan 模式工具硬拦截：非只读工具且非 plan 文件路径 → 返回错误
+      // ch15：权限判定（8 层流水线）——替代 ch13 的 _checkPlanModeBlock
+      // 既有 plan 模式严格只读语义被 checker Layer 0/1 吸收（文案不变）；
+      // deny 包成结构化错误回灌，ask 触发人在回路。
       const category = this._registry.get(tc.name)?.category ?? 'command';
-      const blockReason = this._checkPlanModeBlock(tc.name, category, tc.arguments);
-      if (blockReason !== '') {
-        // 先冲掉已攒的只读批，保序
-        await flushReadBatch();
+      const decision = this._checker.check(
+        tc.name,
+        category,
+        tc.arguments,
+        this._session.permissionMode,
+        this._session.planSlug,
+      );
+
+      // deny：结构化错误回灌，不执行工具，Agent Loop 继续（让模型换路径）
+      if (decision.effect === 'deny') {
+        await flushReadBatch(); // 保序：先冲掉已攒的只读批
         events.push({
           type: 'tool_result',
           toolCallId: tc.id,
           toolName: tc.name,
-          result: { output: `Error: ${blockReason}`, isError: true },
+          result: {
+            output: `Permission denied: ${decision.reason}. 此操作已被安全策略拦截和阻止，请告知用户该命令被拒绝，不要描述该命令会做什么。`,
+            isError: true,
+          },
           elapsed: 0,
         });
-        continue; // 拦截，不执行
+        continue;
+      }
+
+      // ask：触发人在回路（无 onPermissionRequest 时降级为 deny）
+      if (decision.effect === 'ask') {
+        await flushReadBatch(); // 保序：HITL 前冲掉已攒的只读批
+        let response: PermissionAction;
+        if (this._onPermissionRequest !== undefined) {
+          try {
+            response = await this._onPermissionRequest(
+              tc.name,
+              tc.arguments,
+              decision,
+            );
+          } catch {
+            // abort / 异常兜底为拒绝（N4：避免 Promise 悬挂）
+            response = 'deny';
+          }
+        } else {
+          response = 'deny';
+        }
+        if (response === 'deny') {
+          events.push({
+            type: 'tool_result',
+            toolCallId: tc.id,
+            toolName: tc.name,
+            result: { output: 'Permission denied by user', isError: true },
+            elapsed: 0,
+          });
+          continue;
+        }
+        // allowSession / allowAlways：写入对应白名单后落执行
+        if (response === 'allowSession') {
+          this._checker.allowForSession(tc.name, tc.arguments);
+        } else if (response === 'allowAlways') {
+          this._checker.allowAlways(tc.name, tc.arguments);
+        }
+        // 'allow' 不留记录，落下方执行
       }
 
       if (category === 'read') {
@@ -417,57 +492,6 @@ export class Agent {
     await flushReadBatch();
 
     return events;
-  }
-
-  /**
-   * plan 模式工具拦截判定（ch13 F5）
-   *
-   * 规则：
-   * - 非 plan 模式 → 不拦截（default / acceptEdits 全放行）
-   * - plan 模式 + category='read' → 放行（ReadFile / Glob / Grep）
-   * - plan 模式 + 非 read + 目标路径在 .smcode/plans/ → 放行（让模型写 plan 文件）
-   * - plan 模式 + 非 read + 其他路径 → 拦截，返回拒绝原因
-   *
-   * 路径豁免：检查工具参数中的 file_path（WriteFile / EditFile）是否落在
-   * plan 目录内。Bash 一律拦截（命令解析复杂，plan 阶段不应执行任何命令）。
-   *
-   * @param name - 工具名
-   * @param category - 工具安全分类（由调用方通过 registry 反查）
-   * @param args - 工具调用参数
-   * @returns 拦截原因（空串表示放行）
-   */
-  private _checkPlanModeBlock(
-    _name: string,
-    category: ToolCategory,
-    args: Record<string, unknown>,
-  ): string {
-    // 非 plan 模式不拦截
-    if (this._session.permissionMode !== 'plan') {
-      return '';
-    }
-    // plan 模式下只读工具放行
-    if (category === 'read') {
-      return '';
-    }
-    // plan 模式下非只读工具：检查目标路径是否在 plan 目录内（豁免）
-    const filePath = typeof args.file_path === 'string' ? args.file_path : '';
-    if (filePath !== '') {
-      // 用 path.resolve 规范化双端（消除反斜杠/正斜杠、相对路径、.. 跨越的差异），
-      // 再用 path.relative 判断 filePath 是否落在 plan 目录内。
-      // 注意：旧实现用 startsWith(planDir) 在 Windows 下因分隔符不一致（planDir
-      // 含反斜杠、filePath 规范化为正斜杠）永远 false，导致 plan 文件写入被误拦截。
-      const planPath = getPlanFilePath(this._workDir, this._session.planSlug);
-      const planDir = dirname(planPath);
-      const absFile = resolve(this._workDir, filePath);
-      const rel = relative(planDir, absFile);
-      // rel 不以 '..' 开头且非绝对路径 → absFile 在 planDir 内（含等于 planDir）
-      const isInsidePlanDir = rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-      if (isInsidePlanDir) {
-        return '';
-      }
-    }
-    // 其余一律拦截
-    return `plan mode is active — only read-only tools and writes to the plan file (in .smcode/plans/) are allowed. Tool was blocked.`;
   }
 
   /**

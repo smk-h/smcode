@@ -12,8 +12,13 @@
 import type { PermissionMode } from '../conversation/session.js';
 import type { TokenUsage } from '../provider/types.js';
 
-/** 本地命令 handler 的函数签名（从 LocalCommand 抽出，供 load 返回值复用） */
-export type LocalCommandHandler = (ctx: CommandContext) => void | string;
+/**
+ * 本地命令 handler 的函数签名（从 LocalCommand 抽出，供 load 返回值复用）
+ *
+ * ch15：增可选第二参 args（命令名后的原始参数串，如 `/permissions mode plan`
+ * 的 args 为 `"mode plan"`）。既有 handler 不取此参即保持原行为（向后兼容）。
+ */
+export type LocalCommandHandler = (ctx: CommandContext, args?: string) => void | string;
 
 /** 两类命令共享的基类字段（对齐 Claude Code CommandBase） */
 export interface CommandBase {
@@ -92,6 +97,13 @@ export interface CommandContext {
   permissionMode: PermissionMode;
   /** 进入 plan 模式：缓存 prePlanMode 后切到 plan（/plan 用） */
   enterPlanMode: () => void;
+  /**
+   * 直接设置任意权限模式（ch15 /permissions 用）
+   *
+   * 不触碰 prePlanMode 缓存（与 session.setPermissionMode 一致），
+   * 供 /permissions mode <name> 显式切换四档模式。
+   */
+  setPermissionMode: (mode: PermissionMode) => void;
   /** 写入 <system-reminder> 包裹的 user 消息（/plan 注入进入提醒用） */
   addSystemReminder: (content: string) => void;
   /** 工作目录（/plan 构造 plan 文件路径用） */
