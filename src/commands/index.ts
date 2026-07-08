@@ -23,6 +23,7 @@ import plan from './plan/index.js';
 import permissions from './permissions/index.js';
 import providers from './providers/index.js';
 import models from './models/index.js';
+import mcp from './mcp/index.js';
 
 /**
  * 全部内置命令元数据
@@ -40,4 +41,5 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
   permissions,
   providers,
   models,
+  mcp,
 ];

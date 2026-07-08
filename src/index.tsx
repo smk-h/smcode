@@ -11,7 +11,7 @@
 
 import { render } from '@smai-kit/smink';
 
-import { loadConfig } from './config/loader.js';
+import { loadConfig, loadMcpServers } from './config/loader.js';
 import { resolveProviderSelection } from './config/resolver.js';
 import { App } from './tui/app.js';
 import { KeybindingProvider } from './tui/keybindings/KeybindingProvider.js';
@@ -57,6 +57,11 @@ export async function main(
     }
     const initialProvider = selection.items[0]!;
 
+    // ch16：MCP server 配置。显式 --config 时只读单文件；缺省路径时三层合并
+    const mcpServers = configPath !== DEFAULT_CONFIG_PATH
+      ? (config.mcpServers ?? [])
+      : loadMcpServers();
+
     const instance = await render(
       <KeybindingProvider>
         <App
@@ -64,6 +69,7 @@ export async function main(
           allProviders={selection.items}
           version={APP_VERSION}
           debug={config.debug === true}
+          mcpServers={mcpServers}
         />
       </KeybindingProvider>,
     );

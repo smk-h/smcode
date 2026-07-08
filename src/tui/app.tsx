@@ -14,7 +14,7 @@
 import React, { useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { Box, ScrollBox, TerminalSizeContext, Text, useApp } from '@smai-kit/smink';
 
-import type { ProviderItemConfig } from '../config/types.js';
+import type { MCPServerConfig, ProviderItemConfig } from '../config/types.js';
 import { ConversationSession, type PermissionMode } from '../conversation/session.js';
 import { DebugLogger } from '../debug/logger.js';
 import { PermissionChecker } from '../permissions/checker.js';
@@ -46,6 +46,7 @@ import { useAgentRunner } from './app-hooks/useAgentRunner.js';
 import { useChatMessages } from './app-hooks/useChatMessages.js';
 import { listCommands, useCommandMenu } from './app-hooks/useCommandMenu.js';
 import { useKeyboardInput } from './app-hooks/useKeyboardInput.js';
+import { useMcp } from './app-hooks/use-mcp.js';
 import { useProviderModel } from './app-hooks/useProviderModel.js';
 import { useTurnProgress } from './app-hooks/useTurnProgress.js';
 
@@ -59,6 +60,8 @@ export interface AppProps {
   version: string;
   /** DEBUG 日志开关（来自 config.yaml 顶层 DEBUG 字段） */
   debug: boolean;
+  /** ch16：MCP server 配置列表（三层合并后的最终数组，启动时异步连接） */
+  mcpServers: MCPServerConfig[];
 }
 
 /** 应用版本（package.json 的 version，import 时由打包注入） */
@@ -77,6 +80,7 @@ export function App({
   allProviders,
   version,
   debug,
+  mcpServers,
 }: AppProps): React.JSX.Element {
   const { exit } = useApp();
   const terminalSize = useContext(TerminalSizeContext);
@@ -196,6 +200,11 @@ export function App({
       }),
   });
 
+  // ─── ch16：MCP 启动连接（异步发现并注册 MCP 工具，注入 instructions） ───
+  // 在 session 就绪后 fire-and-forget 连接；连接成功后工具注册进 registry，
+  // Agent.run() 每轮重新调 getToolsForOpenAI()，故下一轮自然可见。
+  const mcp = useMcp({ registry, session: chat.session, mcpServers });
+
   // ─── 命令执行上下文（供本地命令 handler 使用） ───
   const commandContext = useMemo(
     () => ({
@@ -225,10 +234,12 @@ export function App({
       addSystemReminder: (content: string) => chat.session.addSystemReminder(content),
       workDir,
       planSlug: chat.session.planSlug,
+      // ch16：MCP 概览（/mcp、/status 读）
+      mcpInfo: mcp.mcpInfo,
     }),
     // sendMessage 不进依赖（本地命令内置 handler 不使用它，避免闭包重建）
-    // env 进依赖：/clear 重建需引用最新的 systemPrompt
-    [chat, agentRunner.tokenUsage, providerModel, turn.iteration, workDir, env, bumpMode],
+    // env 进依赖：/clear 重建需引用最新的 systemPrompt；mcp.mcpInfo 进依赖驱动 /mcp、/status 重绘
+    [chat, agentRunner.tokenUsage, providerModel, turn.iteration, workDir, env, bumpMode, mcp.mcpInfo],
   );
 
   /**

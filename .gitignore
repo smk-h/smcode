@@ -10,6 +10,7 @@ claude-code
 .env
 
 .smcode/config.yaml
+.smcode/config.local.yaml
 .smcode/log
 .smcode/plans
 .smcode/permissions.json

@@ -45,3 +45,9 @@ export const GREP_DESCRIPTION = `Search file contents by regular expression, cas
 - path optionally scopes the search to a directory or single file (defaults to working directory).
 - include optionally filters file names by a glob pattern (e.g. "*.ts").
 - Results are capped at 500 matches; a truncation notice is appended when exceeded.`;
+
+/** ch16 工具检索工具描述 */
+export const TOOL_SEARCH_DESCRIPTION = `Search for and load deferred tools (such as MCP tools) by name or keyword.
+- Pass a keyword (e.g. "github") to list matching deferred tools by name and a short description. This only displays them; it does NOT activate them.
+- Pass "select:mcp__server__tool1,mcp__server__tool2" to activate specific tools by exact name. Activated tools become available for you to call in subsequent turns, and their full schemas are returned.
+- Deferred tools are NOT in your tool list until activated via "select:".`;

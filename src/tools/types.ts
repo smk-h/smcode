@@ -107,6 +107,21 @@ export interface Tool {
   readonly description: string;
   /** ch05 新增：安全分类（read 并发 / write·command 串行），保序分批的依据 */
   readonly category: ToolCategory;
+  /**
+   * ch16 新增：是否延迟加载
+   *
+   * 为 true 的工具默认不进系统提示词（getToolsForOpenAI 跳过），
+   * 需经 ToolSearch 检索或 select 激活后才对模型可见。MCP 工具固定为 true；
+   * 内置工具不声明此字段（undefined 按 falsy 处理，行为不变）。
+   */
+  readonly deferred?: boolean;
+  /**
+   * ch16 新增：是否系统内置工具
+   *
+   * 用于 ToolSearch 在 deferred 池中过滤——内置工具即使误标 deferred 也不会
+   * 进检索池。内置工具可显式标记 true；MCP 工具留 undefined。
+   */
+  readonly system?: boolean;
   /** OpenAI function parameters 形态的 JSON Schema */
   schema(): Record<string, unknown>;
   /** 执行入口，永远 resolve ToolResult，不 reject */

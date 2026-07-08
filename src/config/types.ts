@@ -17,6 +17,31 @@ export interface ModelOption {
   label: string;
 }
 
+/**
+ * MCP server 配置条目
+ *
+ * 连接方式按字段二选一判别：
+ * - stdio（本地子进程）：填 command + args + env
+ * - http（远程流式）：填 url + headers
+ *
+ * 注意：YAML 中用 snake_case 键名 `mcp_servers`，loader 解析时转成本接口；
+ * env / headers 的值支持 `${VAR}` 与 `$VAR` 展开到宿主环境变量（连接阶段进行）。
+ */
+export interface MCPServerConfig {
+  /** server 名（命名空间 key，不参与环境变量展开） */
+  name: string;
+  /** stdio：启动命令本体，如 "npx" */
+  command?: string;
+  /** stdio：命令参数数组，如 ["-y", "@modelcontextprotocol/server-everything"] */
+  args?: string[];
+  /** http：远程地址，如 "https://api.example.com/mcp" */
+  url?: string;
+  /** http：自定义请求头，值支持 ${VAR} / $VAR 展开（用于鉴权头等） */
+  headers?: Record<string, string>;
+  /** stdio：注入子进程的环境变量，值支持 ${VAR} / $VAR 展开（与宿主 env 浅合并，配置覆盖同名） */
+  env?: Record<string, string>;
+}
+
 /** 一个具体可用的 Provider 条目 */
 export interface ProviderItemConfig {
   /** Provider 显示名称，用于选择界面 */
@@ -41,6 +66,8 @@ export interface AppConfig {
   providers?: ProviderItemConfig[];
   /** DEBUG 日志开关：顶层 DEBUG 字段为 1 时 true，缺失或其它值时 false */
   debug?: boolean;
+  /** MCP server 列表（三层配置合并后的最终数组，缺失视为空数组） */
+  mcpServers?: MCPServerConfig[];
 
   // 以下为第 1 章遗留字段，用于向后兼容
   /** 后端协议 */

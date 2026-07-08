@@ -63,8 +63,16 @@ providers:
       SMCODE_DEFAULT_OPUS_MODEL_NAME: minimax-m3:cloud
       SMCODE_MODEL: gpt-oss:120b
 
-
-
+mcp_servers:
+  # stdio 模式示例：本地子进程，env/headers 值支持 ${VAR} 展开
+  - name: context7
+    command: npx
+    args: ["-y", "@upstash/context7-mcp"]
+  # http 模式示例：远程 Streamable HTTP，headers 用于鉴权
+  # - name: remote-server
+  #   url: https://api.example.com/mcp
+  #   headers:
+  #     Authorization: "Bearer ${REMOTE_TOKEN}"
 # 第 1 章遗留的单 Provider 格式（仍兼容）：
 # protocol: openai
 # model: deepseek-chat

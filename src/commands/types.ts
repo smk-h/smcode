@@ -110,4 +110,13 @@ export interface CommandContext {
   workDir: string;
   /** 当前会话的 plan slug（/plan 构造 plan 文件路径用） */
   planSlug: string;
+  /** ch16：MCP 概览信息（/mcp、/status 用），无连接时为 null */
+  mcpInfo:
+    | {
+        servers: string[];
+        toolCount: number;
+        /** 工具清单（/mcp 分组展示用；旧调用方可不填，命令层兜底为空） */
+        tools?: { serverName: string; name: string; description: string }[];
+      }
+    | null;
 }

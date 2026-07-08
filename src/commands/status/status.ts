@@ -22,6 +22,7 @@ export const handler: LocalCommandHandler = (ctx) => {
     `Model: ${ctx.modelName}`,
     `Token 用量: prompt=${ctx.tokenUsage.promptTokens}, completion=${ctx.tokenUsage.completionTokens}, total=${ctx.tokenUsage.totalTokens}`,
     `当前迭代轮次: ${ctx.iteration}`,
+    `MCP: ${ctx.mcpInfo ? ctx.mcpInfo.servers.length : 0} server(s), ${ctx.mcpInfo ? ctx.mcpInfo.toolCount : 0} tool(s)`,
   ];
   return lines.join('\n');
 };
