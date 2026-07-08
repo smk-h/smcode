@@ -8,7 +8,7 @@
 
 - **技术栈**：Node.js + TypeScript（ESM，ES2022，NodeNext）+ React（Ink 风格 TUI，依赖本地包 `@smai-kit/smink`）+ OpenAI SDK。
 - **形态**：交互式终端 TUI，多轮流式对话 + 工具调用 + Agent ReAct 循环。
-- **驱动方式**：按章节（`docs/ch01`..`docs/ch15`）逐步构建，每一章都是独立的 spec→plan→task→checklist 开发单元。
+- **驱动方式**：按章节（`docs/ch01`..`docs/ch17`）逐步构建，每一章都是独立的 spec→plan→task→checklist 开发单元。
 - **源代码托管**：CNB（cnb.cool）是 source of truth，push 到 main 时单向镜像到 GitHub（`github.com/smk-h/smcode`）。
 
 ## 快速命令
@@ -31,20 +31,22 @@ bin/smcode.js              入口转发：import main() from ../out/index.js
 src/
 ├── index.tsx              main()：解析 --config → loadConfig → resolveProviderSelection → render(<App/>)
 ├── tui/                   ★ TUI 表现层（React/smink）
-│   ├── app.tsx            组合根：拼装 6 个 app-hooks + 渲染组件
-│   ├── app-hooks/         6 个职责 Hook（F1.x 拆分）
+│   ├── app.tsx            组合根：拼装 app-hooks + 渲染组件
+│   ├── app-hooks/         职责 Hook（useAgentRunner / useChatMessages / useCommandMenu / useKeyboardInput / useProviderModel / useTurnProgress / useMcp / useMcpPanel）
 │   ├── components/        纯展示组件（消息气泡、输入框、状态、菜单等）
+│   │   └── mcp/           ★ ch17 /mcp 交互面板（4 层级联 + 重连中转）
 │   ├── constants/         图标/模式/Spinner/时序常量
 │   ├── keybindings/       ★ 键绑定引擎（ch12，chord + context 优先级）
 │   └── utils/             color / theme(Claude 暗色) / menu / types(DisplayMessage)
 ├── agent/                 ★ Agent ReAct 循环 + 事件流 + 工具批量执行器
 ├── commands/              ★ 斜杠命令系统（一命令一目录，懒加载）
-├── config/                YAML 配置加载与 provider 选择
+├── config/                YAML 配置加载与 provider 选择（ch17：MCP server 记来源 + 禁用持久化）
 ├── conversation/          ConversationSession：喂给模型的消息历史 + 权限模式
 ├── debug/                 DEBUG=1 时的 markdown 会话日志
+├── mcp/                   ★ MCP 客户端门面 + 连接管理器 + 工具包装器 + 面板共享类型
 ├── prompt/                ★ 系统提示工程化：按 priority 组装的 section 框架
 ├── provider/              LLM Provider 抽象（仅 OpenAI 兼容协议）
-└── tools/                 ★ 7 个内置工具 + 注册中心
+└── tools/                 ★ 7 个内置工具 + 注册中心（ch17：支持 unregister）
 smink/                     @smai-kit/smink 源码仓库（TUI 运行时，通过 npm 安装到 node_modules，不直接引用）
 claude-code/               Claude Code 反编译参考源码（设计蓝本，不构建）
 docs/chXX/                 每章开发文档（user→spec→plan→task→checklist）
@@ -69,10 +71,12 @@ App (src/tui/app.tsx)
   ├─ useChatMessages(session)      → ChatMessagesApi：ref 持有可变 DisplayMessage[]，O(1) 精确更新
   ├─ useTurnProgress()             → 倒计时/Spinner/思考态
   ├─ useProviderModel(...)         → Provider 实例 + /providers、/models 菜单
+  ├─ useMcp({registry, session, mcpServers})  → ch16/17：MCP 启动连接 + 概览（含三态 server）
+  ├─ useMcpPanel({servers, manager, ...})     → ch17：/mcp 面板状态机 + 重连/禁用副作用
   ├─ useAgentRunner({provider, registry, chat, turn, session, ...})
   │     └─ for await (event of Agent.run(...))  ← ★ 在这里消费事件流
-  ├─ useCommandMenu(...)           → 斜杠命令建议 + 分发
-  └─ useKeyboardInput(...)         → 9 个 keybinding 动作处理
+  ├─ useCommandMenu(...)           → 斜杠命令建议 + 分发（menu 型含 /providers、/models、/mcp）
+  └─ useKeyboardInput(...)         → 9 个 keybinding 动作处理（isMenuOpen 含 mcpPanel）
 
 Agent.run() (src/agent/agent.ts)  —— AsyncGenerator<AgentEvent>
   循环：maxIterations 守卫
@@ -98,12 +102,13 @@ Agent.run() (src/agent/agent.ts)  —— AsyncGenerator<AgentEvent>
 | `tui/keybindings/` | 键绑定引擎：chord、context 优先级、Global 兜底、可见字符回退到 `chat:type`（处理 IME） | `KeybindingProvider.tsx`、`defaultBindings.ts`、`resolver.ts` |
 | `tui/components/` | 纯展示：UserMessage / AssistantMessage / ToolBlock / InputBar / StatusIndicator / OverlayMenu / PlanApprovalDialog / ModeIndicator 等 | `*.tsx` |
 | `agent/` | ReAct 循环；plan 模式只读拦截；`ExitPlanMode` 工具拦截（发 `plan_exit_request`，不执行） | `agent.ts`、`events.ts`、`streaming-executor.ts` |
-| `commands/` | 斜杠命令；`type: local\|prompt\|menu`；`local` 用 `load: () => import()` 懒加载 | `registry.ts`、`index.ts`、`<name>/index.ts` |
-| `config/` | YAML 加载；支持 `providers[]` 数组与旧的单 provider 字段；`model` 可为字符串或"model 块" | `loader.ts`、`resolver.ts`、`types.ts` |
+| `commands/` | 斜杠命令；`type: local\|prompt\|menu`（menu 含 providers/models/mcp）；`local` 用 `load: () => import()` 懒加载 | `registry.ts`、`index.ts`、`<name>/index.ts` |
+| `config/` | YAML 加载；支持 `providers[]` 数组与旧的单 provider 字段；`model` 可为字符串或"model 块"；MCP server 记来源 + 禁用持久化 | `loader.ts`、`resolver.ts`、`types.ts` |
 | `conversation/` | 消息历史（不可变式重建）；权限模式状态机 `default→acceptEdits→plan` | `session.ts` |
+| `mcp/` | MCP 客户端门面（stdio/http 连接）+ 连接管理器（三态 + reconnect/disable/enable）+ 工具包装器（deferred 注册）+ 面板共享类型 | `client.ts`、`manager.ts`、`tool-wrapper.ts`、`types.ts` |
 | `prompt/` | 系统提示按 `priority` 排序组装的 section 框架；plan-mode 提醒模板 | `sections.ts`、`builder.ts`、`plan-mode.ts` |
 | `provider/` | `Provider` 接口（`stream()` 返回 `AsyncIterable<ChatStreamChunk>`）；OpenAIProvider 处理 reasoning/thinking 归一化、cached_tokens 去重 | `openai.ts`、`types.ts`、`factory.ts` |
-| `tools/` | 7 个工具：ReadFile/WriteFile/EditFile/Bash/Glob/Grep/ExitPlanMode | `registry.ts`、`types.ts`、`<name>.ts` |
+| `tools/` | 7 个工具：ReadFile/WriteFile/EditFile/Bash/Glob/Grep/ExitPlanMode；注册中心支持 unregister（ch17 禁用 MCP 用） | `registry.ts`、`types.ts`、`<name>.ts` |
 | `debug/` | `DEBUG=1` 时写 `.smcode/log/YYYY-MM-DD-HHMMSS.md`；`debug=false` 时 logger 为 null，调用点全用 `?.` | `logger.ts` |
 
 ## 内置工具（src/tools/）
@@ -126,7 +131,7 @@ Agent.run() (src/agent/agent.ts)  —— AsyncGenerator<AgentEvent>
 
 - **`local`**（本地执行）：metadata 与实现分离，`load: () => import('./<name>.js')` 懒加载。例：`clear`、`help`、`status`、`plan`。
 - **`prompt`**（注入提示词）：内联，不懒加载。例：`hello`、`review`。
-- **`menu`**（打开菜单）：内联。例：`providers`、`models`。
+- **`menu`**（打开菜单/面板）：内联。例：`providers`、`models`（走 OverlayMenu）、`mcp`（ch17 走独立 `useMcpPanel` + `components/mcp/` 四层面板）。
 
 匹配链（6 级优先级）在 `registry.ts` 的 `generateCommandSuggestions()`：精确名 → 精确别名 → 名前缀 → 别名前缀 → 名包含 → 描述包含。
 
@@ -183,7 +188,9 @@ DEBUG: 1                      # 可选，开启会话日志
 | ch12 | 键绑定引擎：chord、context 优先级、动作映射 |
 | ch13 | Plan Mode 完整闭环：三态权限、Shift+Tab、ExitPlanMode、审批对话框 |
 | ch14 | 系统提示工程化：按 priority 的 section 框架、环境信息注入、`<system-reminder>` 通道 |
-| ch15 | 权限系统（开发中，仅有 user.md + reference.txt） |
+| ch15 | 五层防御权限系统：dangerous 拦截、安全命令白名单、路径沙箱、会话/本地规则、模式矩阵 |
+| ch16 | MCP 客户端：stdio/http 连接、工具包装器（deferred 注册）、启动连接管理 |
+| ch17 | /mcp 交互式管理面板：四层级联（列表→详情→工具→详情）、重连、禁用持久化 |
 
 每章遵循 spec 驱动流程：`user.md → spec.md → plan.md → task.md → checklist.md`（对应 `code-spec` skill）。开始一章前先读对应 `docs/chXX/`。
 
@@ -200,3 +207,7 @@ DEBUG: 1                      # 可选，开启会话日志
 - 改系统提示时，走 `src/prompt/sections.ts` + `builder.ts` 的 section 框架，**不要**回退到 `default-prompt.ts`（ch14 已工程化）。
 - plan 模式相关改动分散在三处：`session.ts`（状态机）、`agent.ts`（只读拦截 + ExitPlanMode 拦截）、`prompt/plan-mode.ts`（提醒模板）。三处要保持一致。
 - `<system-reminder>` 注入约定：模式切换、plan 提醒、审批结果都以 user 角色、`<system-reminder>` 包裹注入；该机制在系统提示的 System section 里向模型解释。
+- MCP 链路（ch16/ch17）涉及四处：`mcp/client.ts`（单 server 连接握手）、`mcp/manager.ts`（连接管理 + 三态 + reconnect/disable/enable）、`tui/app-hooks/use-mcp.ts`（启动连接 + 概览）、`tui/app-hooks/use-mcp-panel.ts`（/mcp 面板状态机）。连接层（client）不要耦合面板层（use-mcp-panel）。
+- MCP server 状态分三态（connected/failed/disabled），定义在 `mcp/types.ts` 的 `McpServerStatus`。`MCPManager.connectAll` 保证失败隔离（N5）：任一 server 失败只标 failed，不中断后续。
+- MCP server 配置来源（scope/configFilePath）由 `config/loader.ts` 的 `loadMcpServers` 回填，**不要**在 YAML 手写这两个字段；`disabled` 可 YAML 显式写。禁用持久化走 `setMcpServerDisabled`（js-yaml 往返，保留其它字段）。
+- `/mcp` 命令是 `type: 'menu'`（非 local），面板渲染走 `useMcpPanel` + `components/mcp/` 组件树，**不**走 OverlayMenu。面板激活时 `useKeyboardInput.isMenuOpen()` 让位（加 `mcpPanelOpen` 判定）。
