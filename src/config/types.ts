@@ -26,6 +26,10 @@ export interface ModelOption {
  *
  * 注意：YAML 中用 snake_case 键名 `mcp_servers`，loader 解析时转成本接口；
  * env / headers 的值支持 `${VAR}` 与 `$VAR` 展开到宿主环境变量（连接阶段进行）。
+ *
+ * ch17 新增三个元数据字段（均非连接参数，供 /mcp 面板分组与禁用持久化使用）：
+ * - scope / configFilePath：loader 解析时按来源文件回填，YAML 用户不写；
+ * - disabled：是否禁用，YAML 可显式写 `disabled: true`，默认 false。
  */
 export interface MCPServerConfig {
   /** server 名（命名空间 key，不参与环境变量展开） */
@@ -40,6 +44,12 @@ export interface MCPServerConfig {
   headers?: Record<string, string>;
   /** stdio：注入子进程的环境变量，值支持 ${VAR} / $VAR 展开（与宿主 env 浅合并，配置覆盖同名） */
   env?: Record<string, string>;
+  /** ch17：来源作用域——用户级文件为 'user'，项目级/本地覆盖为 'project'（loader 回填，YAML 不写） */
+  scope?: 'user' | 'project';
+  /** ch17：来源配置文件绝对路径（loader 回填，面板 Config location 字段用，YAML 不写） */
+  configFilePath?: string;
+  /** ch17：是否禁用——为 true 时连接阶段跳过，YAML 可显式写 `disabled: true`，默认 false */
+  disabled?: boolean;
 }
 
 /** 一个具体可用的 Provider 条目 */

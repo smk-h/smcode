@@ -38,6 +38,8 @@ export interface KeyboardInputParams {
   readonly planDialogOpen: boolean;
   /** ch15：权限审批对话框是否打开（打开时各 handler 让出按键给对话框） */
   readonly permissionDialogOpen: boolean;
+  /** ch17：MCP 管理面板是否打开（打开时各 handler 让出按键给面板） */
+  readonly mcpPanelOpen: boolean;
   /**
    * ch15：中断回调（包装 agentRunner.abort，先落地 pending 的 HITL Promise）
    *
@@ -83,6 +85,7 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
     providerModel,
     planDialogOpen,
     permissionDialogOpen,
+    mcpPanelOpen,
     onInterrupt,
     onToggleVerbose,
     onCycleMode,
@@ -90,9 +93,12 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
     onSendText,
   } = params;
 
-  /** OverlayMenu / plan 审批 / 权限审批对话框打开时为 true——此时各 handler 让出按键 */
+  /** OverlayMenu / plan 审批 / 权限审批 / MCP 面板打开时为 true——此时各 handler 让出按键 */
   const isMenuOpen = (): boolean =>
-    providerModel.menuState !== null || planDialogOpen || permissionDialogOpen;
+    providerModel.menuState !== null
+    || planDialogOpen
+    || permissionDialogOpen
+    || mcpPanelOpen;
   /** 命令建议菜单是否激活 */
   const hasSuggestions = (): boolean => commandMenu.suggestions.length > 0;
 

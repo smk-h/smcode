@@ -5,20 +5,20 @@
  * Author     : sumu
  * Date       : 2026/07/07
  * Version    : 0.0.0
- * Description: mcp 命令元数据 + 懒加载入口（ch16）
+ * Description: mcp 命令元数据（menu 型，ch17 改型）
  *
- *              /mcp  查看已连接的 MCP server 与工具总数
+ *              /mcp  打开 MCP server 管理面板（查看 / 重连 / 禁用）
  * ======================================================
  */
 
 import type { SlashCommand } from '../types.js';
 
-/** mcp 命令元数据（handler 懒加载自 ./mcp.js） */
+/** mcp 命令：打开 MCP 管理面板（多级交互：列表 / 详情 / 工具 / 重连 / 禁用） */
 const mcp: SlashCommand = {
-  type: 'local',
+  type: 'menu',
+  menu: 'mcp',
   name: 'mcp',
-  description: '查看已连接的 MCP server 与工具总数',
-  load: () => import('./mcp.js').then((m) => ({ handler: m.handler })),
+  description: '管理 MCP server（查看 / 重连 / 禁用）',
 };
 
 export default mcp;

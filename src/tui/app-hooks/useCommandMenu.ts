@@ -55,6 +55,8 @@ export interface UseCommandMenuParams {
   onProviderMenuOpen: () => void;
   /** 打开 models 菜单回调 */
   onModelMenuOpen: () => void;
+  /** ch17：打开 mcp 管理面板回调 */
+  onMcpMenuOpen: () => void;
   /** 清空输入回调 */
   onClearInput: () => void;
   /** 本地命令返回字符串时注入展示区回调 */
@@ -96,6 +98,7 @@ export function useCommandMenu(params: UseCommandMenuParams): CommandMenuApi {
     onSendMessage,
     onProviderMenuOpen,
     onModelMenuOpen,
+    onMcpMenuOpen,
     onClearInput,
     onLocalResult,
     logger,
@@ -182,8 +185,11 @@ export function useCommandMenu(params: UseCommandMenuParams): CommandMenuApi {
         logger?.logCommand(command.name, rawInput, 'menu');
         if (command.menu === 'providers') {
           onProviderMenuOpen();
-        } else {
+        } else if (command.menu === 'models') {
           onModelMenuOpen();
+        } else {
+          // ch17：/mcp 打开 MCP 管理面板
+          onMcpMenuOpen();
         }
         clear();
         return { handled: true };
@@ -228,6 +234,7 @@ export function useCommandMenu(params: UseCommandMenuParams): CommandMenuApi {
       onSendMessage,
       onProviderMenuOpen,
       onModelMenuOpen,
+      onMcpMenuOpen,
       onClearInput,
       onLocalResult,
       logger,

@@ -6,6 +6,7 @@
  * Date       : 2026/07/07
  * Version    : 0.0.0
  * Description: ch16 MCP 启动连接 Hook——异步发现并注册 MCP 工具到注册中心
+ *              ch17：McpInfo.servers 改为 McpServerEntry[]（含 connected/failed/disabled 三态）
  * ======================================================
  */
 
@@ -13,39 +14,55 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { MCPServerConfig } from '../../config/types.js';
 import { MCPManager } from '../../mcp/manager.js';
+import type { McpServerEntry, McpServerStatus } from '../../mcp/types.js';
 import { MCPToolWrapper } from '../../mcp/tool-wrapper.js';
 import type { ToolRegistry } from '../../tools/registry.js';
 import type { ConversationSession } from '../../conversation/session.js';
 
 /**
- * 一条 MCP 工具摘要（/mcp 命令展示用，仅保留可读字段）
+ * 由配置立即构造一个 pending 态（连接中）的 server 视图
+ *
+ * /mcp 面板在异步连接未完成时用此构造初始列表，让用户立刻看到所有配置的 server
+ * （状态为 connecting…），连接结果回来后再更新为 connected/failed/disabled。
+ * @param cfg - server 配置
+ * @returns pending 态的 McpServerEntry（tools 为空）
  */
-export interface McpToolEntry {
-  /** 来源 server 名 */
-  serverName: string;
-  /** 远端原始工具名（未净化的，对用户最友好） */
-  name: string;
-  /** 工具描述（透传，可能为空） */
-  description: string;
+function buildPendingEntry(cfg: MCPServerConfig): McpServerEntry {
+  const transport: 'stdio' | 'http' = cfg.command !== undefined ? 'stdio' : 'http';
+  const status: McpServerStatus = cfg.disabled === true
+    ? { type: 'disabled' }
+    : { type: 'pending' };
+  return {
+    name: cfg.name,
+    scope: cfg.scope ?? 'project',
+    configFilePath: cfg.configFilePath ?? '',
+    transport,
+    command: transport === 'stdio' ? cfg.command : undefined,
+    args: transport === 'stdio' ? cfg.args : undefined,
+    url: transport === 'http' ? cfg.url : undefined,
+    status,
+    tools: [],
+  };
 }
 
 /**
- * MCP 概览信息（供 /mcp、/status 命令读取）
+ * MCP 概览信息（供 /status 命令读取；/mcp 面板直接从 useMcpPanel 取 servers）
+ *
+ * ch17：servers 改为 McpServerEntry[]（全量含三态），取代 ch16 的 string[]。
+ * 删掉扁平 tools 列表（面板改从 server.tools 取，按 server 分组展示）。
  */
 export interface McpInfo {
-  /** 已连接的 server 名列表 */
-  servers: string[];
-  /** 已注册的工具总数 */
+  /** 全部 server 视图（含 connected/failed/disabled，按配置顺序） */
+  servers: McpServerEntry[];
+  /** 已注册到 registry 的工具总数（仅 connected server 的工具计入） */
   toolCount: number;
-  /** 工具清单（按发现顺序，/mcp 命令按 server 分组展示） */
-  tools: McpToolEntry[];
 }
 
 /** useMcp 入参 */
 export interface UseMcpParams {
   /** 工具注册中心（连接成功后把 MCPToolWrapper 注册进去） */
   registry: ToolRegistry;
-  /** 会话历史（注入 server instructions 与错误提醒） */
+  /** 会话历史（注入 server instructions） */
   session: ConversationSession;
   /** MCP server 配置列表（来自三层合并） */
   mcpServers: MCPServerConfig[];
@@ -53,8 +70,10 @@ export interface UseMcpParams {
 
 /** useMcp 返回值 */
 export interface UseMcpResult {
-  /** MCP 概览，无连接或连接未完成时为 null */
+  /** MCP 概览，无配置时为 null；有配置则含全部 server（含 failed/disabled） */
   mcpInfo: McpInfo | null;
+  /** ch17：MCPManager 引用（供 useMcpPanel 调 reconnect/disable/enable） */
+  manager: MCPManager | null;
 }
 
 /**
@@ -62,14 +81,14 @@ export interface UseMcpResult {
  *
  * 在会话就绪后 fire-and-forget 调用 MCPManager.connectAll：
  * - 连接成功的工具包装成 MCPToolWrapper 注册进 registry（deferred，默认不进提示词）；
- * - 失败的 server 以一条 system-reminder 提示用户；
- * - server 提供的使用说明作为 system-reminder 注入会话历史。
+ * - server 提供的使用说明作为 system-reminder 注入会话历史；
+ * - 全部 server（含失败/禁用）写入 mcpInfo，驱动 /mcp 面板与 /status 渲染。
  *
- * 不阻塞会话进入：连接在后台异步进行，结果回来时才注册 + 推消息。
+ * ch17：不再用 system-reminder 告知连接错误——面板会直接显示 failed 态。
  * cancelled 守卫防止 React 严格模式下 useEffect 跑两次导致重复注入。
  *
  * @param params - 入参对象
- * @returns MCP 概览信息
+ * @returns MCP 概览信息 + manager 引用
  */
 export function useMcp({ registry, session, mcpServers }: UseMcpParams): UseMcpResult {
   const managerRef = useRef<MCPManager | null>(null);
@@ -80,6 +99,13 @@ export function useMcp({ registry, session, mcpServers }: UseMcpParams): UseMcpR
     if (mcpServers.length === 0) {
       return;
     }
+
+    // 立即用配置构造 pending 态列表——/mcp 面板无需等连接完成即可展示所有 server
+    // disabled 态的 server 直接标 disabled（不进连接流程）
+    setMcpInfo({
+      servers: mcpServers.map(buildPendingEntry),
+      toolCount: 0,
+    });
 
     const mgr = new MCPManager();
     managerRef.current = mgr;
@@ -99,31 +125,16 @@ export function useMcp({ registry, session, mcpServers }: UseMcpParams): UseMcpR
         }
       }
 
-      // 失败的 server 以一条 system-reminder 提示用户
-      if (result.errors.length > 0) {
-        const errorSummary = result.errors
-          .map((e) => `${e.serverName}: ${e.error}`)
-          .join('; ');
-        session.addSystemReminder(`MCP errors: ${errorSummary}`);
-      }
-
-      // 有成功连接的 server 时更新概览状态（驱动 /mcp、/status 重绘）
-      if (result.servers.length > 0) {
-        setMcpInfo({
-          servers: result.servers,
-          toolCount: result.tools.length,
-          tools: result.tools.map(({ serverName, tool }) => ({
-            serverName,
-            name: tool.name,
-            description: tool.description,
-          })),
-        });
-      }
-
       // server 使用说明作为 system-reminder 注入会话历史
       for (const { serverName, text } of result.instructions) {
         session.addSystemReminder(`# MCP Server: ${serverName}\n${text}`);
       }
+
+      // ch17：连接完成后用真实状态（connected/failed/disabled）覆盖 pending 态
+      setMcpInfo({
+        servers: result.servers,
+        toolCount: result.tools.length,
+      });
     });
 
     return () => {
@@ -131,5 +142,5 @@ export function useMcp({ registry, session, mcpServers }: UseMcpParams): UseMcpR
     };
   }, [mcpServers, registry, session]);
 
-  return { mcpInfo };
+  return { mcpInfo, manager: managerRef.current };
 }

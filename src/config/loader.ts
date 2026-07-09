@@ -9,11 +9,11 @@
  * ======================================================
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { load } from 'js-yaml';
+import { dump, load } from 'js-yaml';
 
 import type { AppConfig, MCPServerConfig, ModelOption, ProviderItemConfig } from './types.js';
 
@@ -374,7 +374,9 @@ function buildMcpConfigCandidates(): string[] {
  *
  * - 未显式传入 filePath 时：依次尝试用户级 / 项目级 / 本地覆盖三层，缺失层跳过，
  *   存在层用 loadConfig 读取后取 mcpServers，用 mergeMcpServers 逐层累积合并。
- * - 显式传入 filePath（用户用了 --config）时：只读该单文件，不合并。
+ *   ch17：合并前为每层 server 回填来源元数据（scope + configFilePath）。
+ * - 显式传入 filePath（用户用了 --config）时：只读该单文件，不合并，
+ *   回填 scope='project'、configFilePath 为该文件绝对路径。
  *
  * 三层都不存在或都不含 mcp_servers 字段时返回空数组（不抛错，与 provider
  * 的"必须有"语义不同——MCP server 是可选增强）。
@@ -383,10 +385,20 @@ function buildMcpConfigCandidates(): string[] {
  * @returns 合并后的 MCP server 列表，可能为空数组
  */
 export function loadMcpServers(filePath?: string): MCPServerConfig[] {
+  const candidates = buildMcpConfigCandidates();
+  // 用户级文件是 candidates[0]（~/.smcode/config.yaml），用于判定 scope
+  const userFilePath = candidates[0];
+
   // 显式指定路径：单文件读取，不合并
   if (filePath !== undefined) {
     try {
-      return loadConfig(filePath).mcpServers ?? [];
+      const servers = loadConfig(filePath).mcpServers ?? [];
+      const absPath = path.resolve(filePath);
+      return servers.map((s) => ({
+        ...s,
+        scope: 'project' as const,
+        configFilePath: absPath,
+      }));
     } catch {
       // 文件读不到或解析失败时，按"无 MCP 配置"处理（loadConfig 的硬错由调用方处理）
       return [];
@@ -394,14 +406,78 @@ export function loadMcpServers(filePath?: string): MCPServerConfig[] {
   }
 
   let merged: MCPServerConfig[] = [];
-  for (const candidate of buildMcpConfigCandidates()) {
+  for (const candidate of candidates) {
     if (!existsSync(candidate)) {
       continue;
     }
-    const servers = loadConfig(candidate).mcpServers ?? [];
-    merged = mergeMcpServers(merged, servers);
+    const raw = loadConfig(candidate).mcpServers ?? [];
+    const absPath = path.resolve(candidate);
+    // 用户级文件 → 'user'；项目级 / 本地覆盖 → 'project'
+    const scope: 'user' | 'project' =
+      absPath === path.resolve(userFilePath) ? 'user' : 'project';
+    const serversWithSource: MCPServerConfig[] = raw.map((s) => ({
+      ...s,
+      scope,
+      configFilePath: absPath,
+    }));
+    // mergeMcpServers 同名整对象覆盖，最终覆盖层的 scope/configFilePath 随对象带过去
+    merged = mergeMcpServers(merged, serversWithSource);
   }
   return merged;
+}
+
+/**
+ * 把指定 server 的 disabled 标记写回它的来源配置文件
+ *
+ * 读来源文件 → js-yaml 解析为对象 → 在 mcp_servers[] 中按 name 定位 →
+ * 设/删 disabled 字段 → 重新 dump 为 YAML 写回。lineWidth:-1 防止长行被折叠，
+ * indent:2 保持与既有手写 YAML 的缩进一致。
+ *
+ * 仅改命中条目的 disabled 字段，其它 server 条目与 providers/DEBUG 等顶层字段
+ * 保持原样（N4 写入安全）。
+ *
+ * @param name - server 名
+ * @param disabled - true 置禁用标记，false 删除 disabled 键
+ * @param configFilePath - 来源文件绝对路径
+ * @throws {Error} 文件不存在/不可读、解析结果非对象、mcp_servers 非数组、server 不在该文件中时
+ */
+export function setMcpServerDisabled(
+  name: string,
+  disabled: boolean,
+  configFilePath: string,
+): void {
+  if (!existsSync(configFilePath)) {
+    throw new Error(`config file not found: ${configFilePath}`);
+  }
+
+  const raw = readFileSync(configFilePath, 'utf-8');
+  const doc = load(raw);
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw new Error(`invalid config format in ${configFilePath}`);
+  }
+
+  const record = doc as Record<string, unknown>;
+  const arr = record.mcp_servers;
+  if (!Array.isArray(arr)) {
+    throw new Error(`mcp_servers not found or not an array in ${configFilePath}`);
+  }
+
+  const idx = arr.findIndex(
+    (item) =>
+      item !== null && typeof item === 'object' && (item as { name?: unknown }).name === name,
+  );
+  if (idx === -1) {
+    throw new Error(`server "${name}" not found in ${configFilePath}`);
+  }
+
+  const entry = arr[idx] as Record<string, unknown>;
+  if (disabled) {
+    entry.disabled = true;
+  } else {
+    delete entry.disabled;
+  }
+
+  writeFileSync(configFilePath, dump(doc, { lineWidth: -1, indent: 2 }), 'utf-8');
 }
 
 /**

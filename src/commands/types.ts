@@ -10,6 +10,7 @@
  */
 
 import type { PermissionMode } from '../conversation/session.js';
+import type { McpServerEntry } from '../mcp/types.js';
 import type { TokenUsage } from '../provider/types.js';
 
 /**
@@ -53,12 +54,12 @@ export interface PromptCommand extends CommandBase {
   prompt: string;
 }
 
-/** 菜单型命令：回车后打开一个内嵌选择菜单（如 /providers、/models） */
+/** 菜单型命令：回车后打开一个内嵌选择菜单（如 /providers、/models、/mcp） */
 export interface MenuCommand extends CommandBase {
   /** 命令类型判别字段 */
   type: 'menu';
   /** 菜单种类，决定 App 层弹哪种菜单 */
-  menu: 'providers' | 'models';
+  menu: 'providers' | 'models' | 'mcp';
 }
 
 /** 斜杠命令 = 本地命令 | 提示注入命令 | 菜单型命令（判别联合，靠 type 字段窄化） */
@@ -110,13 +111,13 @@ export interface CommandContext {
   workDir: string;
   /** 当前会话的 plan slug（/plan 构造 plan 文件路径用） */
   planSlug: string;
-  /** ch16：MCP 概览信息（/mcp、/status 用），无连接时为 null */
+  /** ch17：MCP 概览信息（/status 用），无配置时为 null */
   mcpInfo:
     | {
-        servers: string[];
+        /** 全部 server 视图（含 connected/failed/disabled 三态） */
+        servers: McpServerEntry[];
+        /** 已注册工具总数 */
         toolCount: number;
-        /** 工具清单（/mcp 分组展示用；旧调用方可不填，命令层兜底为空） */
-        tools?: { serverName: string; name: string; description: string }[];
       }
     | null;
 }

@@ -54,6 +54,18 @@ export class ToolRegistry {
   }
 
   /**
+   * 按名注销一个工具（ch17：MCP 禁用 server 时注销其工具）
+   *
+   * 同时清理 _discovered 中的激活标记，确保下次启用重新注册后仍需经 ToolSearch 激活。
+   * @param name - 工具名
+   * @returns 之前存在该工具返回 true，否则 false
+   */
+  public unregister(name: string): boolean {
+    this._discovered.delete(name);
+    return this._tools.delete(name);
+  }
+
+  /**
    * 按名查找工具
    * @param name - 工具名
    * @returns 工具实例，未登记时返回 undefined

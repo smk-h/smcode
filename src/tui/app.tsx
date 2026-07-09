@@ -47,8 +47,15 @@ import { useChatMessages } from './app-hooks/useChatMessages.js';
 import { listCommands, useCommandMenu } from './app-hooks/useCommandMenu.js';
 import { useKeyboardInput } from './app-hooks/useKeyboardInput.js';
 import { useMcp } from './app-hooks/use-mcp.js';
+import { useMcpPanel } from './app-hooks/use-mcp-panel.js';
 import { useProviderModel } from './app-hooks/useProviderModel.js';
 import { useTurnProgress } from './app-hooks/useTurnProgress.js';
+import { MCPListPanel } from './components/mcp/MCPListPanel.js';
+import { McpServerMenu } from './components/mcp/McpServerMenu.js';
+import { MCPReconnect } from './components/mcp/MCPReconnect.js';
+import { McpToolsPanel } from './components/mcp/McpToolsPanel.js';
+import { McpToolDetail } from './components/mcp/McpToolDetail.js';
+import type { MCPViewState, McpPanelApi } from './app-hooks/use-mcp-panel.js';
 
 /** App 组件属性 */
 export interface AppProps {
@@ -205,6 +212,16 @@ export function App({
   // Agent.run() 每轮重新调 getToolsForOpenAI()，故下一轮自然可见。
   const mcp = useMcp({ registry, session: chat.session, mcpServers });
 
+  // ─── ch17：MCP 管理面板编排（/mcp 命令触发） ───
+  // server 列表来自 useMcp；manager/configs/registry 供重连/禁用副作用使用
+  const mcpPanel = useMcpPanel({
+    servers: mcp.mcpInfo?.servers ?? [],
+    manager: mcp.manager,
+    configs: mcpServers,
+    registry,
+    onAnnounce: (msg) => chat.appendAssistantText(msg),
+  });
+
   // ─── 命令执行上下文（供本地命令 handler 使用） ───
   const commandContext = useMemo(
     () => ({
@@ -322,6 +339,7 @@ export function App({
     },
     onProviderMenuOpen: () => providerModel.openProvidersMenu(),
     onModelMenuOpen: () => providerModel.openModelsMenu(),
+    onMcpMenuOpen: () => mcpPanel.openList(),
     onClearInput: () => setInput(''),
     onLocalResult: (result) => chat.appendAssistantText(result),
     logger,
@@ -354,6 +372,7 @@ export function App({
     providerModel,
     planDialogOpen: planApproval !== null,
     permissionDialogOpen: permissionRequest !== null,
+    mcpPanelOpen: mcpPanel.isOpen,
     onInterrupt: handleInterrupt,
     onToggleVerbose: () => setVerbose((v) => !v),
     onCycleMode: handleCycleMode,
@@ -491,7 +510,10 @@ export function App({
             onCancel={providerModel.onMenuCancel}
           />
         )}
-        {/* ch13：ExitPlanMode 审批对话框（plan_exit_request 事件触发） */}
+        {/* ch17：/mcp 管理面板（多级交互，渲染在输入框下方） */}
+        {mcpPanel.viewState !== null && (
+          <McpPanelHost viewState={mcpPanel.viewState} api={mcpPanel} />
+        )}
         {planApproval !== null && (
           <PlanApprovalDialog
             planContent={planApproval.planContent}
@@ -516,4 +538,120 @@ export function App({
       </Box>
     </Box>
   );
+}
+
+/** McpPanelHost 入参（ch17：按 viewState 分发渲染各级 MCP 面板） */
+interface McpPanelHostProps {
+  /** 当前面板状态机 */
+  viewState: MCPViewState;
+  /** 面板能力集 */
+  api: McpPanelApi;
+}
+
+/**
+ * MCP 面板渲染分发器（ch17）
+ *
+ * 按 viewState.type 渲染对应层级面板：
+ * - list → MCPListPanel（一级 server 列表）
+ * - server-menu → McpServerMenu（二级详情 + 操作菜单）
+ * - tools → McpToolsPanel（三级工具列表）
+ * - tool-detail → McpToolDetail（四级工具详情）
+ * - reconnecting → MCPReconnect（重连中转）
+ *
+ * 各级面板的 server/tool 通过 api.servers 按 serverName / toolIndex 查找。
+ *
+ * @param props - 组件属性
+ * @returns React 元素
+ */
+function McpPanelHost({ viewState, api }: McpPanelHostProps): React.JSX.Element {
+  switch (viewState.type) {
+    case 'list': {
+      return (
+        <MCPListPanel
+          servers={api.servers}
+          selectedIndex={api.selectedServerIndex}
+          onMove={api.moveServer}
+          onSelect={api.selectServerByIndex}
+          onCancel={api.closePanel}
+        />
+      );
+    }
+    case 'server-menu': {
+      const server = api.servers.find((s) => s.name === viewState.serverName);
+      if (server === undefined) {
+        // server 不在列表（罕见：禁用后被清出），回退到一级
+        return <MCPListPanel
+          servers={api.servers}
+          selectedIndex={api.selectedServerIndex}
+          onMove={api.moveServer}
+          onSelect={api.selectServerByIndex}
+          onCancel={api.closePanel}
+        />;
+      }
+      return (
+        <McpServerMenu
+          server={server}
+          toolCount={server.tools.length}
+          selectedActionIndex={api.selectedActionIndex}
+          onMove={api.moveAction}
+          onSelectAction={api.selectAction}
+          onBack={api.backToList}
+        />
+      );
+    }
+    case 'tools': {
+      const server = api.servers.find((s) => s.name === viewState.serverName);
+      if (server === undefined) {
+        return <MCPListPanel
+          servers={api.servers}
+          selectedIndex={api.selectedServerIndex}
+          onMove={api.moveServer}
+          onSelect={api.selectServerByIndex}
+          onCancel={api.closePanel}
+        />;
+      }
+      return (
+        <McpToolsPanel
+          server={server}
+          selectedIndex={api.selectedToolIndex}
+          onMove={api.moveTool}
+          onSelect={api.selectToolByIndex}
+          onBack={api.backToServerMenuFromTools}
+        />
+      );
+    }
+    case 'tool-detail': {
+      const server = api.servers.find((s) => s.name === viewState.serverName);
+      const tool = server?.tools[viewState.toolIndex];
+      if (server === undefined || tool === undefined) {
+        return <MCPListPanel
+          servers={api.servers}
+          selectedIndex={api.selectedServerIndex}
+          onMove={api.moveServer}
+          onSelect={api.selectServerByIndex}
+          onCancel={api.closePanel}
+        />;
+      }
+      return (
+        <McpToolDetail
+          tool={tool}
+          serverName={viewState.serverName}
+          onBack={api.backToTools}
+        />
+      );
+    }
+    case 'reconnecting': {
+      return <MCPReconnect serverName={viewState.serverName} />;
+    }
+    default: {
+      // 兜底：未知状态回退一级
+      return <MCPListPanel
+        servers={api.servers}
+        selectedIndex={api.selectedServerIndex}
+        onMove={api.moveServer}
+        onSelect={api.selectServerByIndex}
+        onCancel={api.closePanel}
+      />;
+    }
+  }
 }
