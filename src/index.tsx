@@ -62,6 +62,11 @@ export async function main(
       ? (config.mcpServers ?? [])
       : loadMcpServers();
 
+    // exitOnCtrlC 交给应用层自行处理：
+    // smink 默认 true 时会在 App 层拦截 Ctrl+C 直接退出，并跳过 useInput 回调；
+    // 而 Windows Terminal 等启用 Kitty/modifyOtherKeys 的终端里 Ctrl+C 不再
+    // 编码为裸 \x03 字节，导致默认拦截失效、应用层也收不到按键。
+    // 关闭后由 KeybindingProvider 统一分发 app:interrupt（空闲退出 / 流式中断）。
     const instance = await render(
       <KeybindingProvider>
         <App
@@ -72,6 +77,7 @@ export async function main(
           mcpServers={mcpServers}
         />
       </KeybindingProvider>,
+      { exitOnCtrlC: false },
     );
     await instance.waitUntilExit();
     return 0;
