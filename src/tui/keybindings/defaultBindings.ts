@@ -75,6 +75,9 @@ export const DEFAULT_BINDINGS: readonly KeybindingBlock[] = [
       // 命令菜单导航
       'up': 'chat:navigateUp',
       'down': 'chat:navigateDown',
+      // 输入框内光标左右移动
+      'left': 'chat:cursorLeft',
+      'right': 'chat:cursorRight',
       // 发送 / 命令执行
       'enter': 'chat:submit',
       // 删除末位字符

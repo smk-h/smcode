@@ -16,16 +16,15 @@ import { useKeybinding } from '../keybindings/KeybindingProvider.js';
 
 import type { AgentRunnerApi } from './useAgentRunner.js';
 import type { CommandMenuApi } from './useCommandMenu.js';
+import type { InputBufferApi } from './useInputBuffer.js';
 import type { ProviderModelApi } from './useProviderModel.js';
 
 /** useKeyboardInput 入参 */
 export interface KeyboardInputParams {
   /** 是否正在运行（流式态） */
   readonly loading: boolean;
-  /** 当前输入值 */
-  readonly input: string;
-  /** 设置输入值（支持 updater） */
-  readonly setInput: (updater: string | ((prev: string) => string)) => void;
+  /** 输入框缓冲区（值 + 光标 + 编辑操作） */
+  readonly inputBuffer: InputBufferApi;
   /** 详情展开模式（用于判断底部提示，本 Hook 不直接用，保留对称） */
   readonly verbose: boolean;
   /** 命令菜单能力集 */
@@ -78,8 +77,7 @@ export interface KeyboardInputParams {
 export function useKeyboardInput(params: KeyboardInputParams): void {
   const {
     loading,
-    input,
-    setInput,
+    inputBuffer,
     commandMenu,
     agentRunner,
     providerModel,
@@ -152,7 +150,7 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
     }
     const result = commandMenu.applyCompletion();
     if (result !== null) {
-      setInput(result.input);
+      inputBuffer.setValue(result.input);
       commandMenu.clear();
     }
   });
@@ -182,11 +180,28 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
     commandMenu.moveSelection('down');
   });
 
+  // chat:cursorLeft — 光标左移一位（命令菜单/对话框打开时让出）
+  useKeybinding('chat:cursorLeft', () => {
+    if (isMenuOpen()) {
+      return;
+    }
+    inputBuffer.moveCursor(-1);
+  });
+
+  // chat:cursorRight — 光标右移一位
+  useKeybinding('chat:cursorRight', () => {
+    if (isMenuOpen()) {
+      return;
+    }
+    inputBuffer.moveCursor(1);
+  });
+
   // chat:submit — 原 Enter 逻辑（命令执行优先，回退普通发送）
   useKeybinding('chat:submit', () => {
     if (isMenuOpen()) {
       return;
     }
+    const input = inputBuffer.value;
     if (!input.trim() || loading) {
       return;
     }
@@ -199,33 +214,27 @@ export function useKeyboardInput(params: KeyboardInputParams): void {
     }
     // 未被命令处理 → 当普通文本发送
     onSendText(input);
-    setInput('');
+    inputBuffer.clear();
   });
 
-  // chat:backspace — 原 Backspace 逻辑（删除末位字符并刷新建议）
+  // chat:backspace — 删除光标前一个字符并刷新建议
   useKeybinding('chat:backspace', () => {
     if (isMenuOpen()) {
       return;
     }
-    setInput((previous) => {
-      const newVal = previous.slice(0, -1);
-      commandMenu.onInputChange(newVal);
-      return newVal;
-    });
+    const newVal = inputBuffer.deleteBefore();
+    commandMenu.onInputChange(newVal);
   });
 
-  // chat:type — 原可见字符逻辑（追加字符并刷新建议）
+  // chat:type — 光标处插入可见字符并刷新建议
   //
   // 注意：inputChar 可能是单字符（英文），也可能是 IME 确认后产出的多字节
-  // 字符串（中文/日文等），直接整体追加（对齐 ch11 行为）。
+  // 字符串（中文/日文等），直接整体插入（对齐 ch11 行为）。
   useKeybinding('chat:type', (inputChar) => {
     if (isMenuOpen()) {
       return;
     }
-    setInput((previous) => {
-      const newVal = previous + inputChar;
-      commandMenu.onInputChange(newVal);
-      return newVal;
-    });
+    const newVal = inputBuffer.insert(inputChar);
+    commandMenu.onInputChange(newVal);
   });
 }

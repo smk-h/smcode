@@ -25,6 +25,8 @@ import { theme } from '../theme.js';
 export interface InputBarProps {
   /** 当前输入值 */
   value: string;
+  /** 光标位置（0..码点长度，位于该索引字符之前；缺省为末尾） */
+  cursor?: number;
   /** 是否禁用输入（等待回复中） */
   disabled: boolean;
   /** 输入框占位提示 */
@@ -53,6 +55,7 @@ export interface InputBarProps {
  */
 function InputBarComponent({
   value,
+  cursor,
   disabled,
   placeholder,
   shortcutHint,
@@ -68,6 +71,14 @@ function InputBarComponent({
   const hasSuggestions = (suggestions?.length ?? 0) > 0;
   // 非默认模式时 footer 左侧内联渲染模式指示器（对齐 Claude Code）
   const showMode = permissionMode !== undefined && permissionMode !== 'default';
+  // 按码点切分输入文本：光标覆盖在 cursor 指向的字符上（反色块），不额外占位；
+  // 光标位于末尾时用一个反色空格表示块状光标（对齐 Claude Code）
+  const chars = Array.from(value);
+  const rawCursor = cursor ?? chars.length;
+  const safeCursor = rawCursor < 0 ? 0 : rawCursor > chars.length ? chars.length : rawCursor;
+  const beforeCursor = chars.slice(0, safeCursor).join('');
+  const cursorChar = chars[safeCursor];
+  const afterCursor = chars.slice(safeCursor + 1).join('');
 
   return (
     <Box flexDirection="column" marginTop={1} flexShrink={0}>
@@ -84,8 +95,11 @@ function InputBarComponent({
         <Text color={theme.subtle}>{`${USER_POINTER} `}</Text>
         {value.length > 0 ? (
           <Text>
-            {value}
-            {'▎'}
+            {beforeCursor}
+            <Text color={theme.primary} inverse>
+              {cursorChar ?? ' '}
+            </Text>
+            {afterCursor}
           </Text>
         ) : (
           <>

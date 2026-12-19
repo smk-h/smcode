@@ -46,6 +46,7 @@ import { useAgentRunner } from './app-hooks/useAgentRunner.js';
 import { useChatMessages } from './app-hooks/useChatMessages.js';
 import { listCommands, useCommandMenu } from './app-hooks/useCommandMenu.js';
 import { useKeyboardInput } from './app-hooks/useKeyboardInput.js';
+import { useInputBuffer } from './app-hooks/useInputBuffer.js';
 import { useMcp } from './app-hooks/use-mcp.js';
 import { useMcpPanel } from './app-hooks/use-mcp-panel.js';
 import { useProviderModel } from './app-hooks/useProviderModel.js';
@@ -93,7 +94,10 @@ export function App({
   const terminalSize = useContext(TerminalSizeContext);
   const columns = terminalSize.columns;
 
-  const [input, setInput] = useState('');
+  // 输入框缓冲区（值 + 光标位置，支持左右方向键移动光标与中间插入/删除）
+  const inputBuffer = useInputBuffer();
+  const input = inputBuffer.value;
+  const setInput = inputBuffer.setValue;
   // 详情展开模式（ctrl+o 切换）
   const [verbose, setVerbose] = useState(false);
   // ch13：ExitPlanMode 审批对话框状态（plan_exit_request 事件触发）
@@ -364,8 +368,7 @@ export function App({
   // ─── 键盘输入路由（F1.5） ───
   useKeyboardInput({
     loading: agentRunner.loading,
-    input,
-    setInput,
+    inputBuffer,
     verbose,
     commandMenu,
     agentRunner,
@@ -508,6 +511,7 @@ export function App({
       <Box flexDirection="column" flexShrink={0}>
         <InputBar
           value={input}
+          cursor={inputBuffer.cursor}
           disabled={agentRunner.loading}
           suggestions={commandMenu.suggestions}
           selectedSuggestion={commandMenu.selectedIndex}
