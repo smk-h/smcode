@@ -432,6 +432,13 @@ export function App({
                     displayMessages
                       .slice(index + 1)
                       .every((m) => m.kind !== 'assistant'));
+                // 思考耗时（秒）：已冻结用冻结值，思考进行中用当前时间实时计算
+                const thinkingElapsedSeconds =
+                  msg.thinkingDurationMs !== undefined
+                    ? Math.max(1, Math.round(msg.thinkingDurationMs / 1000))
+                    : msg.thinkingStartedAt !== undefined
+                      ? Math.max(1, Math.round((Date.now() - msg.thinkingStartedAt) / 1000))
+                      : 0;
                 return (
                   <AssistantMessage
                     key={index}
@@ -440,6 +447,7 @@ export function App({
                     expanded={verbose}
                     onToggleThinking={() => setVerbose((v) => !v)}
                     streaming={msg.streaming}
+                    thinkingElapsedSeconds={thinkingElapsedSeconds}
                     completionText={
                       !msg.streaming && isLastAssistant && turn.completionText
                         ? turn.completionText

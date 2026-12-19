@@ -27,6 +27,10 @@ export interface AssistantDisplayMessage {
   content: string;
   /** 思考过程 */
   thinking?: string;
+  /** 思考开始时间戳（ms，首个 thinking chunk 到达时记录，用于计时展示） */
+  thinkingStartedAt?: number;
+  /** 思考耗时（ms，正文开始输出或段关闭时冻结） */
+  thinkingDurationMs?: number;
   /** 是否仍在流式接收中 */
   streaming?: boolean;
 }

@@ -34,6 +34,8 @@ export interface AssistantMessageProps {
   streaming?: boolean;
   /** 完成态文本（轮次结束时，如 "Brewed for 7s"） */
   completionText?: string;
+  /** 思考耗时（秒），用于折叠态「Thinking/Thought for Xs」展示 */
+  thinkingElapsedSeconds?: number;
 }
 
 /**
@@ -60,6 +62,9 @@ function formatContent(content: string): readonly string[] {
  * - 仅有思考、无正文、非流式 → 只渲染思考指示器，不画 ● 圆点行
  *   （多轮工具调用中，模型先思考再直接调工具的轮次会留下空白圆点）
  * - 有正文或流式中 → 渲染 ● 圆点行
+ * - 思考展示策略（对齐 Claude Code）：思考进行中折叠态显示
+ *   「Thinking for Xs…」+ 末行预览（└ 前缀）；正文开始输出后自动收为单行
+ *   「Thought for Xs」；按 ctrl+o（expanded=true）可展开完整思考文本
  *
  * @param props - 组件属性
  * @returns React 元素
@@ -71,21 +76,25 @@ function AssistantMessageComponent({
   onToggleThinking,
   streaming,
   completionText,
+  thinkingElapsedSeconds,
 }: AssistantMessageProps): React.JSX.Element | null {
   const hasThinking = thinking !== undefined && thinking.length > 0;
+  const hasContent = content.trim().length > 0;
+  // 思考进行中：仍在流式接收、尚未输出正文——折叠态展示「Thinking for Xs…」+ 末行预览
+  const thinkingInProgress = streaming === true && !hasContent && hasThinking;
   const indicatorProps: ThinkingIndicatorProps | null =
     hasThinking && onToggleThinking
       ? {
-          elapsedSeconds: 0,
+          elapsedSeconds: thinkingElapsedSeconds ?? 0,
           expanded: expanded ?? false,
           thinking,
+          thinkingInProgress,
           onToggle: onToggleThinking,
         }
       : null;
 
   // 无正文、非流式、无思考时整个组件不渲染——避免留下只有 ● 圆点的空行
   // （多轮工具调用中，模型直接请求工具不说话的轮次会产出这样的空段）
-  const hasContent = content.trim().length > 0;
   if (!hasContent && !streaming && !indicatorProps) {
     return null;
   }

@@ -61,6 +61,25 @@ export function appendThinkingDelta(
 }
 
 /**
+ * 冻结思考耗时：思考阶段结束（正文开始输出 / 段关闭 / 轮次收尾）时调用
+ *
+ * 仅在已记录思考开始时间且尚未冻结时写入 thinkingDurationMs，幂等。
+ * @param target - 目标展示消息（可变，函数内直接 mutate）
+ */
+function freezeThinkingDuration(target: DisplayMessage | undefined): void {
+  if (target === undefined || target.kind !== 'assistant') {
+    return;
+  }
+  if (target.thinking === undefined || target.thinking.length === 0) {
+    return;
+  }
+  if (target.thinkingDurationMs !== undefined || target.thinkingStartedAt === undefined) {
+    return;
+  }
+  target.thinkingDurationMs = Date.now() - target.thinkingStartedAt;
+}
+
+/**
  * 更新工具行：按 toolCallId 找到目标行，精准 merge patch 字段
  * @param messages - 消息数组（可变）
  * @param toolIndex - toolCallId → 行索引的映射
@@ -181,6 +200,8 @@ export function useChatMessages(session: ConversationSession): ChatMessagesApi {
   const appendAssistantContent = useCallback(
     (index: number, delta: string): void => {
       appendContentDelta(messagesRef.current, index, delta);
+      // 正文开始输出即视为思考阶段结束，冻结思考耗时
+      freezeThinkingDuration(messagesRef.current[index]);
       commit();
     },
     [commit],
@@ -190,6 +211,15 @@ export function useChatMessages(session: ConversationSession): ChatMessagesApi {
   const appendAssistantThinking = useCallback(
     (index: number, delta: string): void => {
       appendThinkingDelta(messagesRef.current, index, delta);
+      // 首个 thinking chunk 记录开始时间，供「Thinking for Xs」计时展示
+      const target = messagesRef.current[index];
+      if (
+        target !== undefined &&
+        target.kind === 'assistant' &&
+        target.thinkingStartedAt === undefined
+      ) {
+        target.thinkingStartedAt = Date.now();
+      }
       commit();
     },
     [commit],
@@ -202,6 +232,8 @@ export function useChatMessages(session: ConversationSession): ChatMessagesApi {
       if (target !== undefined && target.kind === 'assistant') {
         target.streaming = false;
       }
+      // 段关闭时冻结思考耗时（仅有思考、直接调工具的轮次）
+      freezeThinkingDuration(target);
       if (currentAssistantIndexRef.current === index) {
         currentAssistantIndexRef.current = -1;
       }
@@ -220,6 +252,8 @@ export function useChatMessages(session: ConversationSession): ChatMessagesApi {
         if (target !== undefined && target.kind === 'assistant') {
           target.streaming = false;
         }
+        // 思考后直接调工具（无正文）→ 冻结思考耗时
+        freezeThinkingDuration(target);
         currentAssistantIndexRef.current = -1;
       }
       messagesRef.current.push({ kind: 'tool', toolCallId, toolBlock });
@@ -271,6 +305,8 @@ export function useChatMessages(session: ConversationSession): ChatMessagesApi {
     const nextToolIndex = new Map<string, number>();
     for (const msg of messagesRef.current) {
       if (msg.kind === 'assistant') {
+        // 兜底冻结思考耗时（中断等未走正文/工具关闭路径的情况）
+        freezeThinkingDuration(msg);
         const closed: AssistantDisplayMessage = { ...msg, streaming: false };
         const hasContent = closed.content.trim().length > 0;
         const hasThinking = (closed.thinking ?? '').length > 0;
