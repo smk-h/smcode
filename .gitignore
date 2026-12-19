@@ -5,6 +5,8 @@ dist
 
 .npmrc
 
+smink
+claude-code
 .env
 
 .smcode/config.yaml
