@@ -63,10 +63,6 @@ function InputBarComponent({
   selectedSuggestion,
   permissionMode,
 }: InputBarProps): React.JSX.Element {
-  const defaultPlaceholder = disabled
-    ? '等待回复中...'
-    : '输入消息，按 Enter 发送';
-  const inputPlaceholder = placeholder ?? defaultPlaceholder;
   const hint = shortcutHint ?? '? for shortcuts';
   const hasSuggestions = (suggestions?.length ?? 0) > 0;
   // 非默认模式时 footer 左侧内联渲染模式指示器（对齐 Claude Code）
@@ -101,13 +97,12 @@ function InputBarComponent({
             </Text>
             {afterCursor}
           </Text>
+        ) : placeholder !== undefined && placeholder.length > 0 ? (
+          // 空输入态：仅当调用方显式传入 placeholder 时显示灰色提示
+          <Text color={theme.dim}>{placeholder}</Text>
         ) : (
-          <>
-            <Text color={theme.dim}>{inputPlaceholder}</Text>
-            <Text color={theme.primary} inverse>
-              {'▎'}
-            </Text>
-          </>
+          // 无提示文案：反色空格块状光标，与输入后的反色块光标样式保持一致
+          <Text color={theme.primary} inverse>{' '}</Text>
         )}
       </Box>
 
