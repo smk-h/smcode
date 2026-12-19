@@ -52,6 +52,28 @@ export class ConversationSession {
   }
 
   /**
+   * 替换系统提示词（保留其余历史消息）
+   *
+   * 用于运行时切换模型/Provider 等环境变化：系统提示里的 Environment
+   * 段需要更新为最新模型标识，但对话历史不能丢。
+   * @param systemPrompt - 新的系统提示词
+   */
+  public setSystemPrompt(systemPrompt: string): void {
+    const first = this._messages[0];
+    if (first !== undefined && first.role === 'system') {
+      this._messages = [
+        { role: 'system', content: systemPrompt },
+        ...this._messages.slice(1),
+      ];
+      return;
+    }
+    this._messages = [
+      { role: 'system', content: systemPrompt },
+      ...this._messages,
+    ];
+  }
+
+  /**
    * 追加一条用户消息
    * @param content - 用户输入内容
    */

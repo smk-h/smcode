@@ -11,7 +11,7 @@
  * ======================================================
  */
 
-import React, { useCallback, useContext, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, ScrollBox, TerminalSizeContext, Text, useApp } from '@smai-kit/smink';
 
 import type { MCPServerConfig, ProviderItemConfig } from '../config/types.js';
@@ -20,6 +20,7 @@ import { DebugLogger } from '../debug/logger.js';
 import { PermissionChecker } from '../permissions/checker.js';
 import type { Decision, PermissionAction } from '../permissions/types.js';
 import { buildSystemPrompt, detectEnvironment } from '../prompt/builder.js';
+import { buildModelSwitchNotice } from '../prompt/model-switch.js';
 import {
   buildAcceptEditsReminder,
   buildPlanModeEnterReminder,
@@ -160,27 +161,46 @@ export function App({
   });
 
   // ─── 环境探测 + 系统提示装配（ch14）───
-  // env 依赖 providerModel.modelName（当前模型标识），需在 providerModel 之后。
-  // detectEnvironment 有副作用（调 git、取日期），用 useMemo 在 workDir/model
-  // 变化时重新探测一次、缓存结果。
-  const env = useMemo(() => {
-    const detected = detectEnvironment(workDir);
-    detected.model = providerModel.modelName;
-    return detected;
-  }, [workDir, providerModel.modelName]);
+  // baseEnv 只探测一次（workDir 固定），model 字段随当前模型实时更新。
+  const baseEnv = useMemo(() => detectEnvironment(workDir), [workDir]);
+  const env = useMemo(
+    () => ({ ...baseEnv, model: providerModel.modelName }),
+    [baseEnv, providerModel.modelName],
+  );
 
   // ─── 会话历史（喂给 Agent / 模型，组合层负责实例化） ───
-  // systemPrompt 由 buildSystemPrompt 装配（8 个固定 Section + 环境），env 变化
-  // （workDir 或 model 切换）时重建 session；同一 env 跨渲染结果稳定（N1）。
+  // 会话实例在挂载时创建一次：模型/Provider 切换不重建会话（保留历史），
+  // 而是由下方 effect 更新系统提示的环境段并注入切换提醒。
   const session = useMemo(
     () => new ConversationSession(buildSystemPrompt(env)),
-    [env],
+    [],
   );
 
   // ─── 会话与展示消息（F1.1 + F2 精准更新） ───
   const chat = useChatMessages(session);
   // chat 创建后回填 chatRef，让 providerModel 的回调能引用到 chat
   chatRef.current = chat;
+
+  // ─── 模型/Provider 切换：保留历史 + 更新系统提示 + 注入切换提醒（对齐 dsh）───
+  const routeRef = useRef({
+    provider: providerModel.providerName,
+    model: providerModel.modelName,
+  });
+  useEffect(() => {
+    const previous = routeRef.current;
+    const next = {
+      provider: providerModel.providerName,
+      model: providerModel.modelName,
+    };
+    if (previous.provider === next.provider && previous.model === next.model) {
+      return;
+    }
+    routeRef.current = next;
+    // 1) 更新系统提示 Environment 段的 Model 为最新模型
+    chat.session.setSystemPrompt(buildSystemPrompt(env));
+    // 2) 注入切换提醒，告诉模型上方历史由旧模型生成
+    chat.session.addSystemReminder(buildModelSwitchNotice(previous, next));
+  }, [providerModel.providerName, providerModel.modelName, env, chat]);
 
   // ─── 轮次计时与思考状态机（F1.6） ───
   const turn = useTurnProgress();
