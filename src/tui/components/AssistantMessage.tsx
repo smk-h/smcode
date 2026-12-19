@@ -110,7 +110,12 @@ function AssistantMessageComponent({
 
       {/* ● 圆点行：2 字符边沟 + 内容区（无正文且非流式时不渲染） */}
       {showBulletRow && (
-        <Box flexDirection="row" alignItems="flex-start" width="100%">
+        <Box
+          flexDirection="row"
+          alignItems="flex-start"
+          width="100%"
+          marginTop={indicatorProps ? 1 : 0}
+        >
           <Box width={ICON_GUTTER_WIDTH} flexShrink={0}>
             <Text color={theme.assistantBullet}>{ASSISTANT_BULLET}</Text>
           </Box>
@@ -126,9 +131,14 @@ function AssistantMessageComponent({
         </Box>
       )}
 
-      {/* 完成态行：✻ 前缀与 ❯/● 同列 */}
+      {/* 完成态行：✻ 前缀与 ❯/● 同列，与上方正文留一行空行 */}
       {completionText && (
-        <Box flexDirection="row" alignItems="flex-start" width="100%">
+        <Box
+          flexDirection="row"
+          alignItems="flex-start"
+          width="100%"
+          marginTop={hasContent || indicatorProps ? 1 : 0}
+        >
           <Box width={ICON_GUTTER_WIDTH} flexShrink={0}>
             <Text color={theme.dim}>{COMPLETION_ASTERISK}</Text>
           </Box>

@@ -408,21 +408,28 @@ export function App({
           ) : (
             <Box flexDirection="column">
               {displayMessages.map((msg, index) => {
+                // 消息间留一行空行（对齐 Claude Code 的疏朗布局），首条不加
+                const marginTop = index === 0 ? 0 : 1;
                 if (msg.kind === 'user') {
-                  return <UserMessage key={index} content={msg.content} />;
+                  return (
+                    <Box key={index} flexDirection="column" width="100%" marginTop={marginTop}>
+                      <UserMessage content={msg.content} />
+                    </Box>
+                  );
                 }
                 if (msg.kind === 'tool') {
                   return (
-                    <ToolBlock
-                      key={index}
-                      toolName={msg.toolBlock.toolName}
-                      argsSummary={msg.toolBlock.argsSummary}
-                      output={msg.toolBlock.output}
-                      isError={msg.toolBlock.isError}
-                      elapsed={msg.toolBlock.elapsed}
-                      loading={msg.toolBlock.loading}
-                      expanded={verbose}
-                    />
+                    <Box key={index} flexDirection="column" width="100%" marginTop={marginTop}>
+                      <ToolBlock
+                        toolName={msg.toolBlock.toolName}
+                        argsSummary={msg.toolBlock.argsSummary}
+                        output={msg.toolBlock.output}
+                        isError={msg.toolBlock.isError}
+                        elapsed={msg.toolBlock.elapsed}
+                        loading={msg.toolBlock.loading}
+                        expanded={verbose}
+                      />
+                    </Box>
                   );
                 }
                 // 助手消息：仅最后一条（流式/最近完成）附带 completionText
@@ -440,26 +447,31 @@ export function App({
                       ? Math.max(1, Math.round((Date.now() - msg.thinkingStartedAt) / 1000))
                       : 0;
                 return (
-                  <AssistantMessage
-                    key={index}
-                    content={msg.content}
-                    thinking={msg.thinking}
-                    expanded={verbose}
-                    onToggleThinking={() => setVerbose((v) => !v)}
-                    streaming={msg.streaming}
-                    thinkingElapsedSeconds={thinkingElapsedSeconds}
-                    completionText={
-                      !msg.streaming && isLastAssistant && turn.completionText
-                        ? turn.completionText
-                        : undefined
-                    }
-                  />
+                  <Box key={index} flexDirection="column" width="100%" marginTop={marginTop}>
+                    <AssistantMessage
+                      content={msg.content}
+                      thinking={msg.thinking}
+                      expanded={verbose}
+                      onToggleThinking={() => setVerbose((v) => !v)}
+                      streaming={msg.streaming}
+                      thinkingElapsedSeconds={thinkingElapsedSeconds}
+                      completionText={
+                        !msg.streaming && isLastAssistant && turn.completionText
+                          ? turn.completionText
+                          : undefined
+                      }
+                    />
+                  </Box>
                 );
               })}
 
               {/* 迭代轮次（多轮循环时显示，第 1 轮不显示避免噪音） */}
               {agentRunner.loading && turn.iteration > 1 && (
-                <Box flexDirection="row" width="100%">
+                <Box
+                  flexDirection="row"
+                  width="100%"
+                  marginTop={displayMessages.length > 0 ? 1 : 0}
+                >
                   <Box width={ICON_GUTTER_WIDTH} flexShrink={0} />
                   <Box flexGrow={1} paddingRight={1}>
                     <Text color={theme.dim}>↻ iteration {turn.iteration}</Text>
@@ -467,17 +479,25 @@ export function App({
                 </Box>
               )}
 
-              {/* 处理中动态提示行（加载时显示） */}
+              {/* 处理中动态提示行（加载时显示，与上方消息留一行空行） */}
               {agentRunner.loading && (
-                <StatusIndicator
-                  verb={turn.statusVerb}
-                  elapsedSeconds={turn.elapsedSeconds}
-                  tokenCount={agentRunner.tokenUsage.totalTokens}
-                  thinkingStatus={turn.thinkingStatus}
-                  isStreaming={turn.streamingSignal}
-                  columns={columns}
-                  elapsedMs={Date.now() - turn.turnStartMs}
-                />
+                <Box
+                  flexDirection="column"
+                  width="100%"
+                  marginTop={
+                    displayMessages.length > 0 || turn.iteration > 1 ? 1 : 0
+                  }
+                >
+                  <StatusIndicator
+                    verb={turn.statusVerb}
+                    elapsedSeconds={turn.elapsedSeconds}
+                    tokenCount={agentRunner.tokenUsage.totalTokens}
+                    thinkingStatus={turn.thinkingStatus}
+                    isStreaming={turn.streamingSignal}
+                    columns={columns}
+                    elapsedMs={Date.now() - turn.turnStartMs}
+                  />
+                </Box>
               )}
             </Box>
           )}
